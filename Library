@@ -31,7 +31,16 @@ local Library = {
 	-- Either an Enum.KeyCode or a KeyPicker object (anything with .Value = key name).
 	ToggleKeybind = Enum.KeyCode.RightShift,
 	-- ProggyClean is not a built-in font: it comes from this TTF (executor workspace-relative paths).
-	FontConfig = { TtfPath = "ProggyClean.ttf", FamilyPath = "ProggyClean.family.json" },
+	-- The TTF is downloaded once from the Dear ImGui repository (pinned tag) if it is not in the workspace.
+	FontConfig = {
+		TtfPath = "ProggyClean.ttf", FamilyPath = "ProggyClean.family.json",
+		Url = "https://raw.githubusercontent.com/ocornut/imgui/v1.91.0/misc/fonts/ProggyClean.ttf",
+		ByteSize = 41208,
+	},
+	-- Animation durations in seconds.
+	Anim = { Slider = 0.12, Dropdown = 0.16, Notify = 0.35, Keybind = 0.18 },
+	-- Size: glow width in pixels. Transparency: of the innermost ring. Read when a window is created.
+	Glow = { Size = 10, Transparency = 0.55 },
 	FontLoaded = false,
 	ConfigFolder = "LinoriaRbx",
 	Visible = true,
@@ -97,6 +106,13 @@ local function themed(inst, prop, key)
 	bindFn(inst, function() inst[prop] = Library.Theme[key] end)
 end
 
+local function tween(inst, duration, props, style, direction)
+	local t = TweenService:Create(inst, TweenInfo.new(duration,
+		style or Enum.EasingStyle.Quad, direction or Enum.EasingDirection.Out), props)
+	t:Play()
+	return t
+end
+
 local function applyFont(props)
 	if fontFace then props.FontFace = fontFace else props.Font = FALLBACK_FONT end
 	props.TextSize = TEXT_SIZE
@@ -150,6 +166,38 @@ local function accentLine(parent)
 	local l = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 2), ZIndex = 2 }, parent)
 	themed(l, "BackgroundColor3", "AccentColor")
 	return l
+end
+
+-- Accent glow made of 1px rings. It is a sibling behind the target, so it never affects AutomaticSize.
+-- The target's parent must be a plain frame without a layout.
+local function attachGlow(target)
+	local cfg = Library.Glow
+	local holder = new("Frame", {
+		Name = target.Name .. "Glow", BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = target.ZIndex - 1,
+	}, target.Parent)
+	for i = 1, cfg.Size do
+		local ring = new("Frame", {
+			BackgroundTransparency = 1, BorderSizePixel = 0,
+			Position = UDim2.fromOffset(-i, -i), Size = UDim2.new(1, 2 * i, 1, 2 * i),
+		}, holder)
+		local stroke = new("UIStroke", {
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter, Thickness = 1,
+			Transparency = cfg.Transparency + (1 - cfg.Transparency) * ((i - 1) / cfg.Size) ^ 0.6,
+		}, ring)
+		themed(stroke, "Color", "AccentColor")
+	end
+	local function sync()
+		if not target.Parent then return end
+		local p = target.AbsolutePosition - target.Parent.AbsolutePosition
+		holder.Position = UDim2.fromOffset(p.X, p.Y)
+		holder.Size = UDim2.fromOffset(target.AbsoluteSize.X, target.AbsoluteSize.Y)
+		holder.Visible = target.Visible
+	end
+	for _, prop in ipairs({ "AbsolutePosition", "AbsoluteSize", "Visible" }) do
+		target:GetPropertyChangedSignal(prop):Connect(sync)
+	end
+	target.Destroying:Connect(function() holder:Destroy() end)
+	sync()
 end
 
 local function listLayout(parent, padding, horizontal)
@@ -233,29 +281,55 @@ function Library:_closePopup()
 	local p = self._popup
 	if p then
 		self._popup = nil
-		for _, inst in ipairs(p.instances) do inst:Destroy() end
+		if p.close then
+			p.close()
+		else
+			for _, inst in ipairs(p.instances) do inst:Destroy() end
+		end
 		if p.onClose then p.onClose() end
 	end
 end
 
-function Library:_setPopup(instances, onClose)
-	self._popup = { instances = instances, onClose = onClose }
+function Library:_setPopup(instances, onClose, close) -- close replaces the instant destroy
+	self._popup = { instances = instances, onClose = onClose, close = close }
 end
 
 function Library:_refreshKeybinds()
 	if not self._kbList then return end
-	for _, c in ipairs(self._kbList:GetChildren()) do
-		if c.Name == "Entry" then c:Destroy() end
-	end
-	local n = 1
-	for _, kp in ipairs(self._keypickers) do
-		if kp.Value ~= "None" and not kp.NoUI then
-			n += 1
-			label({
-				Name = "Entry", Text = string.format("[%s] %s (%s)", kp.Value, kp.Text, kp.Mode),
-				Size = UDim2.fromOffset(0, 14), AutomaticSize = XY, LayoutOrder = n,
-				TextColor3 = kp.State and self.Theme.AccentColor or self.Theme.FontColor,
-			}, self._kbList)
+	local duration = self.Anim.Keybind
+	for order, kp in ipairs(self._keypickers) do
+		local show = kp.State == true and kp.Value ~= "None" and not kp.NoUI
+		local e = kp._entry
+		if not e and show then
+			local frame = plain(self._kbList, {
+				Name = "Entry", Size = UDim2.fromOffset(0, 0), ClipsDescendants = true, Visible = false,
+				LayoutOrder = order + 1,
+			})
+			local text = label({
+				Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(-12, 2), TextTransparency = 1,
+				TextColor3 = self.Theme.AccentColor,
+			}, frame)
+			e = { frame = frame, text = text, shown = false }
+			kp._entry = e
+			text:GetPropertyChangedSignal("TextBounds"):Connect(function()
+				if e.shown then tween(frame, duration, { Size = UDim2.fromOffset(text.TextBounds.X, 16) }) end
+			end)
+		end
+		if e then
+			e.text.TextColor3 = self.Theme.AccentColor
+			if show then
+				e.text.Text = string.format("[%s] %s (%s)", kp.Value, kp.Text, kp.Mode)
+				e.shown = true
+				e.frame.Visible = true
+				tween(e.frame, duration, { Size = UDim2.fromOffset(e.text.TextBounds.X, 16) })
+				tween(e.text, duration, { TextTransparency = 0, Position = UDim2.fromOffset(0, 2) })
+			elseif e.shown then
+				e.shown = false
+				tween(e.text, duration, { TextTransparency = 1, Position = UDim2.fromOffset(-12, 2) })
+				tween(e.frame, duration, { Size = UDim2.fromOffset(0, 0) }).Completed:Connect(function()
+					if not e.shown then e.frame.Visible = false end
+				end)
+			end
 		end
 	end
 end
@@ -558,9 +632,13 @@ function Groupbox:AddSlider(idx, cfg)
 
 	local obj = newObj("Slider", cfg)
 	obj.Min, obj.Max, obj.Value = min, max, min
-	local function render()
+	local function render(animate)
 		local t = max > min and (obj.Value - min) / (max - min) or 0
-		fill.Size = UDim2.new(t, 0, 1, 0)
+		if animate then
+			tween(fill, Library.Anim.Slider, { Size = UDim2.new(t, 0, 1, 0) })
+		else
+			fill.Size = UDim2.new(t, 0, 1, 0)
+		end
 		local v = fmtNumber(obj.Value, decimals) .. suffix
 		shown.Text = compact and (text .. ": " .. v) or v
 	end
@@ -569,7 +647,7 @@ function Groupbox:AddSlider(idx, cfg)
 		v = roundTo(math.clamp(v, min, max), decimals)
 		if v == self.Value then return end
 		self.Value = v
-		render()
+		render(true)
 		if not silent then emit(self, v) end
 	end
 	obj.Value = roundTo(math.clamp(cfg.Default or min, min, max), decimals)
@@ -600,7 +678,7 @@ function Groupbox:AddDropdown(idx, cfg)
 	if hasText then label({ Text = cfg.Text, Size = UDim2.new(1, 0, 0, 14) }, row) end
 	local btn, stroke = box(row, { Position = UDim2.fromOffset(0, hasText and 17 or 0), Size = UDim2.new(1, 0, 0, 20), Text = "" }, nil, nil, "TextButton")
 	local shown = label({ Position = UDim2.fromOffset(6, 0), Size = UDim2.new(1, -24, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd }, btn)
-	label({ Text = "v", Position = UDim2.new(1, -16, 0, 0), Size = UDim2.fromOffset(14, 20), TextXAlignment = CENTER }, btn)
+	local arrow = label({ Text = "v", Position = UDim2.new(1, -16, 0, 0), Size = UDim2.fromOffset(14, 20), TextXAlignment = CENTER }, btn)
 	hoverOutline(btn, stroke)
 	attachTooltip(btn, cfg.Tooltip)
 
@@ -654,9 +732,12 @@ function Groupbox:AddDropdown(idx, cfg)
 		}, Library._overlay)
 		local popup = box(Library._overlay, {
 			Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 2),
-			Size = UDim2.fromOffset(size.X, math.min(#values, 8) * 18),
-			CanvasSize = UDim2.fromOffset(0, #values * 18), ScrollBarThickness = 3, ZIndex = 2,
+			Size = UDim2.fromOffset(size.X, 0),
+			CanvasSize = UDim2.fromOffset(0, #values * 18), ScrollBarThickness = 0, ZIndex = 2,
 		}, "MainColor", "OutlineColor", "ScrollingFrame", true)
+		local closing = false
+		local duration = Library.Anim.Dropdown
+		local scrollbar = #values > 8 and 3 or 0
 		local items = {}
 		local function refreshItems()
 			for v, it in pairs(items) do
@@ -672,6 +753,7 @@ function Groupbox:AddDropdown(idx, cfg)
 			pad(it, 6, 0)
 			items[v] = it
 			it.MouseButton1Click:Connect(function()
+				if closing then return end
 				if multi then
 					local m = table.clone(obj.Value)
 					m[v] = not m[v] or nil
@@ -685,7 +767,21 @@ function Groupbox:AddDropdown(idx, cfg)
 		end
 		refreshItems()
 		blocker.MouseButton1Click:Connect(function() Library:_closePopup() end)
-		Library:_setPopup({ blocker, popup })
+		tween(arrow, duration, { Rotation = 180 })
+		local opened = tween(popup, duration, { Size = UDim2.fromOffset(size.X, math.min(#values, 8) * 18) })
+		opened.Completed:Connect(function()
+			if not closing then popup.ScrollBarThickness = scrollbar end
+		end)
+		Library:_setPopup({ blocker, popup }, nil, function()
+			closing = true
+			blocker:Destroy() -- at once, so the closing list does not swallow the next click
+			popup.ScrollingEnabled = false
+			popup.ScrollBarThickness = 0
+			tween(arrow, duration, { Rotation = 0 })
+			tween(popup, duration, { Size = UDim2.fromOffset(size.X, 0) }).Completed:Connect(function()
+				popup:Destroy()
+			end)
+		end)
 	end)
 
 	Library.Options[idx] = obj
@@ -869,7 +965,15 @@ function Library:_ensureFont()
 	self._fontTried = true
 	local ok, result = pcall(function()
 		if not (isfile and writefile and getcustomasset) then error("isfile/writefile/getcustomasset missing") end
-		if not isfile(self.FontConfig.TtfPath) then error(self.FontConfig.TtfPath .. " not found") end
+		local cfg = self.FontConfig
+		local function isFont(data)
+			return type(data) == "string" and #data == cfg.ByteSize and data:sub(1, 4) == "\0\1\0\0"
+		end
+		if not (isfile(cfg.TtfPath) and readfile) then
+			local data = game:HttpGet(cfg.Url)
+			if not isFont(data) then error("downloaded file is not the expected ProggyClean.ttf") end
+			writefile(cfg.TtfPath, data)
+		end
 		writefile(self.FontConfig.FamilyPath, HttpService:JSONEncode({
 			name = "ProggyClean",
 			faces = { { name = "Regular", weight = 400, style = "normal", assetId = getcustomasset(self.FontConfig.TtfPath) } },
@@ -907,15 +1011,17 @@ function Library:_init()
 	self._overlay = plain(self._gui, { Name = "Overlay", Size = UDim2.fromScale(1, 1), ZIndex = 100 })
 
 	self._notifyHost = plain(self._gui, { Name = "Notifications", Position = UDim2.fromOffset(10, 44), Size = UDim2.new(), AutomaticSize = XY, ZIndex = 30 })
-	listLayout(self._notifyHost, 5)
+	listLayout(self._notifyHost, 0) -- spacing lives in each holder so removal collapses without a jump
+	local kbHost = plain(self._gui, { Name = "KeybindHost", Size = UDim2.fromScale(1, 1), ZIndex = 20 })
 
-	local kb = box(self._gui, {
+	local kb = box(kbHost, {
 		Name = "Keybinds", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0),
-		Size = UDim2.new(), AutomaticSize = XY, Visible = false, ZIndex = 20,
+		Size = UDim2.new(), AutomaticSize = XY, Visible = false, ZIndex = 2,
 	}, "MainColor", "OutlineColor")
 	accentLine(kb)
+	attachGlow(kb)
 	local list = plain(kb, { Size = UDim2.new(), AutomaticSize = XY })
-	listLayout(list, 2)
+	listLayout(list, 0)
 	pad(list, 8, 8, 6, 6)
 	label({ Name = "Title", Text = "Keybinds", Size = UDim2.fromOffset(0, 14), AutomaticSize = XY, LayoutOrder = 1 }, list)
 	self._kbFrame, self._kbList = kb, list
@@ -988,6 +1094,7 @@ function Library:CreateWindow(cfg)
 		Name = "Window", Size = UDim2.fromOffset(size.X, size.Y),
 		Position = cfg.Position or UDim2.new(0.5, -size.X / 2, 0.5, -size.Y / 2),
 	}, "MainColor", "Black")
+	attachGlow(outer)
 	accentLine(outer)
 	local title = label({
 		Text = cfg.Title or "Window", Position = UDim2.fromOffset(8, 3), Size = UDim2.new(1, -16, 0, 20),
@@ -1040,7 +1147,12 @@ end
 function Library:Notify(text, duration)
 	self:_init()
 	duration = tonumber(duration) or 5
-	local entry = box(self._notifyHost, { Size = UDim2.new(), AutomaticSize = XY }, "MainColor", "OutlineColor", "Frame", true)
+	self._notifyN = (self._notifyN or 0) + 1
+	-- The list layout owns the holder's position, so the visible entry slides inside it.
+	local holder = plain(self._notifyHost, { Size = UDim2.new(), LayoutOrder = self._notifyN })
+	local entry = box(holder, {
+		Size = UDim2.new(), AutomaticSize = XY, Position = UDim2.fromOffset(-10000, 0),
+	}, "MainColor", "OutlineColor", "Frame", true)
 	local l = label({ Text = tostring(text), Size = UDim2.new(), AutomaticSize = XY }, entry)
 	pad(l, 10, 8, 4, 8)
 	local left = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(0, 2, 1, 0), BackgroundColor3 = self.Theme.AccentColor }, entry)
@@ -1048,9 +1160,33 @@ function Library:Notify(text, duration)
 		BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1),
 		Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = self.Theme.AccentColor,
 	}, entry)
-	TweenService:Create(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 0, 2) }):Play()
-	task.delay(duration, function()
-		if entry.Parent then entry:Destroy() end
+
+	local collapsing = false
+	local function fit()
+		if not collapsing then holder.Size = UDim2.fromOffset(entry.AbsoluteSize.X, entry.AbsoluteSize.Y + 5) end
+	end
+	entry:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+
+	local slide = self.Anim.Notify
+	task.spawn(function()
+		task.wait() -- let AutomaticSize settle before measuring the start offset
+		if not entry.Parent then return end
+		entry.Position = UDim2.fromOffset(-(entry.AbsoluteSize.X + 20), 0)
+		tween(entry, slide, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
+		task.wait(slide)
+		if not entry.Parent then return end
+		tween(bar, duration, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear)
+		task.wait(duration)
+		if not entry.Parent then return end
+		tween(entry, slide, { Position = UDim2.fromOffset(-(entry.AbsoluteSize.X + 20), 0) },
+			Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		task.wait(slide)
+		if not holder.Parent then return end
+		collapsing = true
+		tween(holder, 0.15, { Size = UDim2.fromOffset(holder.Size.X.Offset, 0) })
+		task.wait(0.15)
+		holder:Destroy()
 	end)
 	return left
 end
