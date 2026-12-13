@@ -43,13 +43,21 @@ local Library = {
 	-- ProggyClean is a pixel font. 12 is estimated from a screenshot to map it 1:1; change with :SetTextSize.
 	TextSize = 12,
 	TextOutline = true, -- change with :SetTextOutline
+	Scale = 1, -- change with :SetScale
+	ForceLandscape = true, -- a window requested taller than wide uses WindowSize instead
+	WindowSize = Vector2.new(760, 460), -- default for CreateWindow
+	-- The intro runs once the script that built the window yields or finishes. Set AutoIntro to false
+	-- and call :PlayIntro() yourself if your script yields while it is still adding widgets.
+	AutoIntro = true,
+	Intro = { Structure = 0.45, Row = 0.25, Stagger = 0.035 },
+	LoadedMessage = "Loaded successfully",
 	AutoInterfaceSettings = true, -- adds the "Interface" groupbox to a tab named "Settings"
 	FontLoaded = false,
 	ConfigFolder = "LinoriaRbx",
 	Visible = true,
 	Unloaded = false,
 	KeybindListVisible = false,
-	_conns = {}, _glows = {}, _binds = {}, _keypickers = {}, _windows = {}, _onUnload = {},
+	_conns = {}, _scales = {}, _glows = {}, _binds = {}, _keypickers = {}, _windows = {}, _onUnload = {},
 }
 
 -- pure helpers ------------------------------------------------------------------------------
@@ -258,6 +266,26 @@ function Library:SetTextOutline(enabled)
 	eachText(function(inst) inst.TextStrokeTransparency = self.TextOutline and 0 or 1 end)
 end
 
+local function addScale(inst)
+	local s = new("UIScale", { Scale = Library.Scale }, inst)
+	table.insert(Library._scales, s)
+end
+
+function Library:SetScale(scale)
+	self.Scale = math.clamp(scale, 0.5, 2)
+	self:_closePopup()
+	for n = #self._scales, 1, -1 do
+		local s = self._scales[n]
+		if s.Parent then s.Scale = self.Scale else table.remove(self._scales, n) end
+	end
+end
+
+function Library:SetWindowSize(width, height)
+	self:_closePopup()
+	self.WindowSize = Vector2.new(width, height)
+	for _, win in ipairs(self._windows) do win.Frame.Size = UDim2.fromOffset(width, height) end
+end
+
 local function listLayout(parent, padding, horizontal)
 	return new("UIListLayout", {
 		SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, padding or 0),
@@ -438,9 +466,11 @@ local function addColorPicker(self, idx, cfg)
 			Size = UDim2.fromScale(1, 1), AutoButtonColor = false,
 		}, Library._overlay)
 		local panel = box(Library._overlay, {
-			Position = UDim2.fromOffset(math.clamp(pos.X, 0, math.max(vp.X - W, 0)), math.clamp(pos.Y + 16, 0, math.max(vp.Y - H, 0))),
+			Position = UDim2.fromOffset(math.clamp(pos.X, 0, math.max(vp.X - W * Library.Scale, 0)),
+				math.clamp(pos.Y + 16, 0, math.max(vp.Y - H * Library.Scale, 0))),
 			Size = UDim2.fromOffset(W, H), ZIndex = 2,
 		}, "MainColor", "OutlineColor", "Frame", true)
+		addScale(panel)
 		label({ Text = cfg.Title or "Color", Position = UDim2.fromOffset(8, 3), Size = UDim2.new(1, -16, 0, 14) }, panel)
 
 		local sv = new("Frame", { Position = UDim2.fromOffset(8, 22), Size = UDim2.fromOffset(150, 150), BorderSizePixel = 0 }, panel)
@@ -542,7 +572,7 @@ local function addKeyPicker(self, idx, cfg)
 			self.Value = key
 		end
 		if table.find(MODES, mode) then self.Mode = mode end
-		self.State = self.Mode == "Always"
+		setState(self.Mode == "Always") -- fires the state callbacks, so a mode change cannot leave a feature on
 		render()
 		Library:_refreshKeybinds()
 		if not silent then emit(self, self.Value, self.Mode) end
@@ -562,11 +592,51 @@ local function addKeyPicker(self, idx, cfg)
 			local name = keyName(i)
 			if not name then return end
 			Library._pickingKey = nil
+			obj._skipMenu = name == "MB2" -- this right click was the new binding
 			obj:SetValue({ name == "Escape" and "None" or name, obj.Mode })
 		end
 	end)
 	btn.MouseButton2Click:Connect(function()
-		obj:SetValue({ obj.Value, MODES[(table.find(MODES, obj.Mode) % #MODES) + 1] })
+		if obj._skipMenu then
+			obj._skipMenu = false
+			return
+		end
+		Library:_closePopup()
+		local choices = { "Hold", "Toggle", "Always" }
+		local W, H = 70, #choices * 18
+		local pos, vp = btn.AbsolutePosition, Library._overlay.AbsoluteSize
+		local blocker = new("TextButton", {
+			Text = "", BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), AutoButtonColor = false,
+		}, Library._overlay)
+		local menu = box(Library._overlay, {
+			Position = UDim2.fromOffset(
+				math.clamp(pos.X, 0, math.max(vp.X - W * Library.Scale, 0)),
+				math.clamp(pos.Y + btn.AbsoluteSize.Y + 2, 0, math.max(vp.Y - H * Library.Scale, 0))),
+			Size = UDim2.fromOffset(W, 0), ClipsDescendants = true, ZIndex = 2,
+		}, "MainColor", "OutlineColor", "Frame", true)
+		addScale(menu)
+		local closing = false
+		for i, mode in ipairs(choices) do
+			local it = textButton({
+				Text = mode, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18),
+				Position = UDim2.fromOffset(0, (i - 1) * 18),
+				TextColor3 = obj.Mode == mode and Library.Theme.AccentColor or Library.Theme.FontColor,
+			}, menu)
+			it.MouseButton1Click:Connect(function()
+				if closing then return end
+				Library:_closePopup()
+				obj:SetValue({ obj.Value, mode })
+			end)
+		end
+		local duration = Library.Anim.Dropdown
+		tween(menu, duration, { Size = UDim2.fromOffset(W, H) })
+		blocker.MouseButton1Click:Connect(function() Library:_closePopup() end)
+		blocker.MouseButton2Click:Connect(function() Library:_closePopup() end)
+		Library:_setPopup({ blocker, menu }, nil, function()
+			closing = true
+			blocker:Destroy()
+			tween(menu, duration, { Size = UDim2.fromOffset(W, 0) }).Completed:Connect(function() menu:Destroy() end)
+		end)
 	end)
 
 	table.insert(Library._keypickers, obj)
@@ -719,10 +789,16 @@ function Groupbox:AddSlider(idx, cfg)
 
 	bar.InputBegan:Connect(function(i)
 		if not isPress(i) then return end
+		local before = obj.Value
 		local function move(m)
 			local a, w = bar.AbsolutePosition.X, bar.AbsoluteSize.X
 			if w <= 0 then return end
-			obj:SetValue(min + math.clamp((m.Position.X - a) / w, 0, 1) * (max - min))
+			obj:SetValue(min + math.clamp((m.Position.X - a) / w, 0, 1) * (max - min), cfg.Finished == true)
+		end
+		if cfg.Finished then -- report once, on release
+			Library._dragEnd = function()
+				if obj.Value ~= before then emit(obj, obj.Value) end
+			end
 		end
 		Library._dragFn = move
 		move(i)
@@ -796,9 +872,11 @@ function Groupbox:AddDropdown(idx, cfg)
 		}, Library._overlay)
 		local popup = box(Library._overlay, {
 			Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 2),
-			Size = UDim2.fromOffset(size.X, 0),
+			Size = UDim2.fromOffset(size.X / Library.Scale, 0),
 			CanvasSize = UDim2.fromOffset(0, #values * 18), ScrollBarThickness = 0, ZIndex = 2,
 		}, "MainColor", "OutlineColor", "ScrollingFrame", true)
+		addScale(popup)
+		local width = size.X / Library.Scale -- the popup's own UIScale brings it back to the button width
 		local closing = false
 		local duration = Library.Anim.Dropdown
 		local scrollbar = #values > 8 and 3 or 0
@@ -832,7 +910,7 @@ function Groupbox:AddDropdown(idx, cfg)
 		refreshItems()
 		blocker.MouseButton1Click:Connect(function() Library:_closePopup() end)
 		tween(arrow, duration, { Rotation = 180 })
-		local opened = tween(popup, duration, { Size = UDim2.fromOffset(size.X, math.min(#values, 8) * 18) })
+		local opened = tween(popup, duration, { Size = UDim2.fromOffset(width, math.min(#values, 8) * 18) })
 		opened.Completed:Connect(function()
 			if not closing then popup.ScrollBarThickness = scrollbar end
 		end)
@@ -842,7 +920,7 @@ function Groupbox:AddDropdown(idx, cfg)
 			popup.ScrollingEnabled = false
 			popup.ScrollBarThickness = 0
 			tween(arrow, duration, { Rotation = 0 })
-			tween(popup, duration, { Size = UDim2.fromOffset(size.X, 0) }).Completed:Connect(function()
+			tween(popup, duration, { Size = UDim2.fromOffset(width, 0) }).Completed:Connect(function()
 				popup:Destroy()
 			end)
 		end)
@@ -901,7 +979,7 @@ function Groupbox:AddInput(idx, cfg)
 end
 
 local function newContent(parent, order)
-	local c = plain(parent, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, LayoutOrder = order })
+	local c = plain(parent, { Name = "Content", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, LayoutOrder = order })
 	listLayout(c, 5)
 	return c
 end
@@ -976,10 +1054,24 @@ local Window = {}
 Window.__index = Window
 
 -- Glow and text options. They are registered widgets, so SaveConfig/LoadConfig include them.
-function Library:BuildInterfaceSettings(tab)
+function Library:BuildInterfaceSettings(tab) -- size sliders apply on release, as the slider itself moves
 	if self._interfaceBuilt then return end
 	self._interfaceBuilt = true
 	local glow = self.Glow
+	local size = tab._window.Frame.Size
+	local s = tab:AddRightGroupbox("UI size")
+	s:AddSlider("LinoriaUI_Scale", {
+		Text = "Scale", Default = math.floor(self.Scale * 100 + 0.5), Min = 70, Max = 150, Suffix = "%", Finished = true,
+		Callback = function(v) self:SetScale(v / 100) end,
+	})
+	local width, height
+	local function resize() self:SetWindowSize(width.Value, height.Value) end
+	width = s:AddSlider("LinoriaUI_Width", {
+		Text = "Width", Default = size.X.Offset, Min = 560, Max = 1100, Finished = true, Callback = resize,
+	})
+	height = s:AddSlider("LinoriaUI_Height", {
+		Text = "Height", Default = size.Y.Offset, Min = 320, Max = 700, Finished = true, Callback = resize,
+	})
 	local g = tab:AddLeftGroupbox("Interface")
 	g:AddToggle("LinoriaUI_Glow", {
 		Text = "Glow", Default = glow.Enabled,
@@ -1122,6 +1214,7 @@ function Library:_init()
 		Size = UDim2.new(), AutomaticSize = XY, Visible = false, ZIndex = 2,
 	}, "MainColor", "OutlineColor")
 	accentLine(kb)
+	addScale(kb)
 	attachGlow(kb)
 	local list = plain(kb, { Size = UDim2.new(), AutomaticSize = XY })
 	listLayout(list, 0)
@@ -1151,7 +1244,12 @@ function Library:_init()
 		if self._dragFn and isMove(i) then self._dragFn(i) end
 	end)
 	self:_connect(UserInputService.InputEnded, function(i)
-		if isPress(i) then self._dragFn = nil end
+		if isPress(i) then
+			self._dragFn = nil
+			local finish = self._dragEnd
+			self._dragEnd = nil
+			if finish then finish() end
+		end
 		for _, kp in ipairs(self._keypickers) do kp:_onInput(i, false) end
 	end)
 end
@@ -1193,11 +1291,13 @@ end
 function Library:CreateWindow(cfg)
 	self:_init()
 	cfg = cfg or {}
-	local size = cfg.Size or Vector2.new(520, 600)
+	local size = cfg.Size or self.WindowSize
+	if self.ForceLandscape and size.Y >= size.X then size = self.WindowSize end
 	local outer = box(self._host, {
 		Name = "Window", Size = UDim2.fromOffset(size.X, size.Y),
 		Position = cfg.Position or UDim2.new(0.5, -size.X / 2, 0.5, -size.Y / 2),
 	}, "MainColor", "Black")
+	addScale(outer)
 	attachGlow(outer)
 	accentLine(outer)
 	local title = label({
@@ -1213,7 +1313,7 @@ function Library:CreateWindow(cfg)
 	table.insert(self._windows, win)
 
 	outer.InputBegan:Connect(function(i)
-		if not isPress(i) or i.Position.Y - outer.AbsolutePosition.Y > 24 then return end
+		if not isPress(i) or i.Position.Y - outer.AbsolutePosition.Y > 24 * Library.Scale then return end
 		local off = xy(i) - outer.AbsolutePosition
 		Library:_closePopup()
 		Library._dragFn = function(m)
@@ -1223,7 +1323,82 @@ function Library:CreateWindow(cfg)
 				math.clamp(p.Y, 0, vp.Y - 24))
 		end
 	end)
+	if self.AutoIntro and not self._introQueued then
+		self._introQueued = true
+		task.defer(function() self:PlayIntro() end)
+	end
 	return win
+end
+
+-- Stores the visible transparency of everything under root, hides it, and returns a fade-in function.
+local function prepareFade(root, skipContent, list)
+	local function hide(inst)
+		local props = {}
+		if inst:IsA("UIStroke") then
+			props.Transparency = inst.Transparency
+		elseif inst:IsA("GuiObject") then
+			props.BackgroundTransparency = inst.BackgroundTransparency
+			if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+				props.TextTransparency = inst.TextTransparency
+				props.TextStrokeTransparency = inst.TextStrokeTransparency
+			end
+		end
+		local goal = {}
+		for name, value in pairs(props) do
+			if value < 1 then
+				goal[name] = value
+				inst[name] = 1
+			end
+		end
+		if next(goal) then table.insert(list, { inst = inst, goal = goal }) end
+		if skipContent and inst.Name == "Content" then return end
+		for _, child in ipairs(inst:GetChildren()) do hide(child) end
+	end
+	hide(root)
+end
+
+local function fadeIn(list, duration)
+	for _, item in ipairs(list) do
+		if item.inst.Parent then tween(item.inst, duration, item.goal) end
+	end
+end
+
+-- Background and structure first, then the widgets of the open tab row by row, then a notification.
+function Library:PlayIntro()
+	if self.Unloaded or self._introPlayed or #self._windows == 0 then return end
+	self._introPlayed = true
+	local structure, rows = {}, {}
+	for _, glow in ipairs(self._glows) do
+		if glow.holder.Parent == self._host then prepareFade(glow.holder, false, structure) end
+	end
+	for _, win in ipairs(self._windows) do
+		prepareFade(win.Frame, true, structure)
+		local page = win._active and win._active._page
+		for _, inst in ipairs(page and page:GetDescendants() or {}) do
+			if inst.Name == "Content" and inst.Visible then
+				for _, row in ipairs(inst:GetChildren()) do
+					if row:IsA("Frame") then
+						local list = {}
+						prepareFade(row, false, list)
+						table.insert(rows, { list = list, order = row.LayoutOrder })
+					end
+				end
+			end
+		end
+	end
+	table.sort(rows, function(a, b) return a.order < b.order end) -- both columns fill top-down together
+	local intro = self.Intro
+	task.spawn(function()
+		fadeIn(structure, intro.Structure)
+		task.wait(intro.Structure)
+		for _, row in ipairs(rows) do
+			if self.Unloaded then return end
+			fadeIn(row.list, intro.Row)
+			task.wait(intro.Stagger)
+		end
+		task.wait(intro.Row)
+		if not self.Unloaded then self:Notify(self.LoadedMessage, 4) end
+	end)
 end
 
 function Library:SetWatermark(text)
