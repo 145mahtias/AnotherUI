@@ -11,6 +11,7 @@ local TweenService = game:GetService("TweenService")
 local FALLBACK_FONT = Enum.Font.Code
 local fontFace = nil -- set by Library:_ensureFont; nil means the fallback font is in use
 local MODES = { "Always", "Toggle", "Hold" }
+local STATE_COLORS = { Normal = "FontColor", Warning = "WarningColor", Danger = "RiskColor" } -- theme keys
 local XY, AX, AY = Enum.AutomaticSize.XY, Enum.AutomaticSize.X, Enum.AutomaticSize.Y
 local LEFT, CENTER = Enum.TextXAlignment.Left, Enum.TextXAlignment.Center
 
@@ -24,7 +25,8 @@ local Library = {
 		BackgroundColor = Color3.fromRGB(20, 20, 20),
 		AccentColor = Color3.fromRGB(0, 85, 255),
 		OutlineColor = Color3.fromRGB(50, 50, 50),
-		RiskColor = Color3.fromRGB(255, 50, 50),
+		RiskColor = Color3.fromRGB(255, 50, 50), -- Danger toggles
+		WarningColor = Color3.fromRGB(255, 205, 50), -- Warning toggles
 		Black = Color3.fromRGB(0, 0, 0),
 	},
 	-- Either an Enum.KeyCode or a KeyPicker object (anything with .Value = key name).
@@ -51,6 +53,7 @@ local Library = {
 	AutoIntro = true,
 	Intro = { Structure = 0.45, Row = 0.25, Stagger = 0.035 },
 	LoadedMessage = "Loaded successfully",
+	StateTags = true, -- shows [Warning] / [Danger] after a toggle name; Normal never shows a tag
 	AutoInterfaceSettings = true, -- adds the "Interface" groupbox to a tab named "Settings"
 	FontLoaded = false,
 	ConfigFolder = "LinoriaRbx",
@@ -730,7 +733,25 @@ function Groupbox:AddToggle(idx, cfg)
 
 	local btn = textButton({ Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, row)
 	local cell, stroke = box(btn, { Size = UDim2.fromOffset(13, 13) }, "MainColor", "OutlineColor")
-	label({ Text = cfg.Text or idx, Position = UDim2.fromOffset(19, 0), Size = UDim2.new(1, -19, 1, 0) }, btn)
+	local name = cfg.Text or idx
+	local state = STATE_COLORS[cfg.State] and cfg.State or (cfg.Risky and "Danger" or "Normal")
+	-- TextColor3 is passed so label() does not also bind it to FontColor
+	local caption = label({
+		Text = name, TextColor3 = Library.Theme.FontColor, Position = UDim2.fromOffset(19, 0), Size = UDim2.new(1, -19, 1, 0),
+	}, btn)
+	local function paintState()
+		local tagged = Library.StateTags and state ~= "Normal"
+		caption.Text = tagged and (name .. " [" .. state .. "]") or name
+		caption.TextColor3 = Library.Theme[STATE_COLORS[state]]
+	end
+	bindFn(caption, paintState)
+	obj.State = state
+	function obj:SetState(newState) -- "Normal" | "Warning" | "Danger"
+		if not STATE_COLORS[newState] then return false end
+		state, self.State = newState, newState
+		paintState()
+		return true
+	end
 	bindFn(cell, function() cell.BackgroundColor3 = obj.Value and Library.Theme.AccentColor or Library.Theme.MainColor end)
 	hoverOutline(btn, stroke)
 	attachTooltip(btn, cfg.Tooltip)
@@ -1045,6 +1066,24 @@ local function nextOrder(col)
 end
 
 function Tab:AddLeftGroupbox(name) return newGroupbox(self._left.frame, name, nextOrder(self._left)) end
+-- A tab has two columns until something is added to the middle; then all three share the width.
+function Tab:_middleColumn()
+	if not self._middle then
+		self._middle = self._newColumn(UDim2.new(1 / 3, 2, 0, 4), UDim2.new(1 / 3, -4, 1, -8))
+		self._left.frame.Size = UDim2.new(1 / 3, -6, 1, -8)
+		self._right.frame.Position = UDim2.new(2 / 3, 2, 0, 4)
+		self._right.frame.Size = UDim2.new(1 / 3, -6, 1, -8)
+	end
+	return self._middle
+end
+function Tab:AddMiddleGroupbox(name)
+	local col = self:_middleColumn()
+	return newGroupbox(col.frame, name, nextOrder(col))
+end
+function Tab:AddMiddleTabbox()
+	local col = self:_middleColumn()
+	return newTabbox(col.frame, nextOrder(col))
+end
 function Tab:AddRightGroupbox(name) return newGroupbox(self._right.frame, name, nextOrder(self._right)) end
 function Tab:AddLeftTabbox() return newTabbox(self._left.frame, nextOrder(self._left)) end
 function Tab:AddRightTabbox() return newTabbox(self._right.frame, nextOrder(self._right)) end
@@ -1134,6 +1173,7 @@ function Window:AddTab(name)
 		pad(sf, 1, 1, 1, 1)
 		return { frame = sf, n = 0 }
 	end
+	tab._newColumn = column
 	tab._left = column(UDim2.fromOffset(4, 4), UDim2.new(0.5, -6, 1, -8))
 	tab._right = column(UDim2.new(0.5, 2, 0, 4), UDim2.new(0.5, -6, 1, -8))
 
