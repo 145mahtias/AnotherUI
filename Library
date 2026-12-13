@@ -21,7 +21,9 @@ local Library = {
 	Options = {},
 	-- Defaults are LinoriaLib's from my memory, not checked against a copy of it.
 	Theme = { -- the "Specter" preset
-		FontColor = Color3.fromRGB(215, 215, 220),
+		FontColor = Color3.fromRGB(255, 255, 255),
+		TitleColor = Color3.fromRGB(255, 255, 255),
+		KeybindColor = Color3.fromRGB(255, 255, 255),
 		MainColor = Color3.fromRGB(24, 24, 26),
 		BackgroundColor = Color3.fromRGB(18, 18, 20),
 		AccentColor = Color3.fromRGB(124, 96, 232),
@@ -61,6 +63,8 @@ local Library = {
 	LoadedMessage = "Loaded successfully",
 	-- Speeds: sweeps of the accent lines per second, and degrees per second for the rotating outlines.
 	Effects = { Animated = true, SweepSpeed = 0.35, SpinSpeed = 60 },
+	-- The window title fades through these, letter by letter (Russian flag order). nil = plain title.
+	TitleColors = { Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 57, 166), Color3.fromRGB(213, 43, 30) },
 	SliderShowMax = true, -- sliders read "value/max"
 	StateTags = true, -- shows [Warning] / [Danger] after a toggle name; Normal never shows a tag
 	-- Dim: darkens the game behind the menu (0 = none, 1 = black). Tint: accent fade inside the window.
@@ -140,7 +144,7 @@ local COLOR_ROWS = {
 	{ "FontColor", "Text" }, { "MainColor", "Window" }, { "BackgroundColor", "Inner background" },
 	{ "OutlineColor", "Outlines" }, { "Black", "Window edge" }, { "AccentColor", "Accent" },
 	{ "LineColor", "Top bars" }, { "BorderColor", "Moving outline" }, { "GlowColor", "Glow" },
-	{ "TabColor", "Selected tab" }, { "TitleColor", "Titles" }, { "AccentColor2", "Outline gradient" }, { "ToggleColor", "Toggles" }, { "SliderColor", "Sliders" },
+	{ "TabColor", "Tab line" }, { "TitleColor", "Titles" }, { "AccentColor2", "Outline gradient" }, { "ToggleColor", "Toggles" }, { "SliderColor", "Sliders" },
 	{ "KeybindColor", "Keybind list" }, { "NotifyColor", "Notifications" },
 	{ "WarningColor", "Warning text" }, { "RiskColor", "Danger text" },
 }
@@ -1262,7 +1266,6 @@ function Window:_select(tab)
 	self:_moveIndicator(animate)
 end
 
-function Window:SetTitle(text) self._title.Text = text end
 
 function Window:AddTab(name)
 	local tab = setmetatable({ _window = self, _tabs = nil }, Tab)
@@ -1279,7 +1282,7 @@ function Window:AddTab(name)
 	tab._refresh = function()
 		local on = self._active == tab
 		btn.BackgroundColor3 = on and Library.Theme.BackgroundColor or Library.Theme.MainColor
-		btn.TextColor3 = on and Library.Theme.TabColor or Library.Theme.FontColor
+		btn.TextColor3 = Library.Theme.FontColor -- the line on top marks the selection
 	end
 	bindFn(btn, tab._refresh)
 
@@ -1452,11 +1455,11 @@ local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 -- Colours not listed in a preset follow its AccentColor.
 Library.Presets = {
 	Specter = {
-		AccentColor = rgb(124, 96, 232), AccentColor2 = rgb(214, 40, 112), FontColor = rgb(215, 215, 220),
+		AccentColor = rgb(124, 96, 232), AccentColor2 = rgb(214, 40, 112), FontColor = rgb(255, 255, 255), TitleColor = rgb(255, 255, 255), KeybindColor = rgb(255, 255, 255),
 		MainColor = rgb(24, 24, 26), BackgroundColor = rgb(18, 18, 20), OutlineColor = rgb(48, 46, 54),
 	},
 	Puppyware = {
-		AccentColor = rgb(222, 84, 100), FontColor = rgb(225, 225, 225), TitleColor = rgb(235, 235, 235),
+		AccentColor = rgb(222, 84, 100), FontColor = rgb(255, 255, 255), TitleColor = rgb(255, 255, 255), KeybindColor = rgb(255, 255, 255),
 		MainColor = rgb(24, 24, 24), BackgroundColor = rgb(18, 18, 18), OutlineColor = rgb(52, 52, 52),
 	},
 }
@@ -1530,6 +1533,34 @@ local function addResizeGrip(frame)
 end
 
 -- cfg: Title, Size (Vector2, default 520x600), Position (UDim2; default centered), TitleAlign ("Center"|"Left")
+local XML_ESCAPES = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&apos;" }
+
+-- RichText with one colour per letter, interpolated across the given stops.
+local function gradientText(text, stops)
+	local letters = {}
+	for letter in string.gmatch(text, utf8.charpattern) do table.insert(letters, letter) end
+	local out = {}
+	for n, letter in ipairs(letters) do
+		local at = (#letters > 1 and (n - 1) / (#letters - 1) or 0) * (#stops - 1)
+		local i = math.min(math.floor(at), #stops - 2)
+		local a, b, t = stops[i + 1], stops[i + 2], at - i
+		out[n] = string.format('<font color="#%02X%02X%02X">%s</font>',
+			math.floor((a.R + (b.R - a.R) * t) * 255 + 0.5),
+			math.floor((a.G + (b.G - a.G) * t) * 255 + 0.5),
+			math.floor((a.B + (b.B - a.B) * t) * 255 + 0.5),
+			XML_ESCAPES[letter] or letter)
+	end
+	return table.concat(out)
+end
+
+local function setTitleText(label, text)
+	local stops = Library.TitleColors
+	label.RichText = stops ~= nil and #stops >= 2
+	label.Text = label.RichText and gradientText(text, stops) or text
+end
+
+function Window:SetTitle(text) setTitleText(self._title, tostring(text)) end
+
 function Library:CreateWindow(cfg)
 	self:_init()
 	cfg = cfg or {}
@@ -1548,9 +1579,10 @@ function Library:CreateWindow(cfg)
 	gradientStroke(rimStroke)
 	local title = label({
 		Text = cfg.Title or "Window", Position = UDim2.fromOffset(8, 3), Size = UDim2.new(1, -16, 0, 20),
-		TextXAlignment = cfg.TitleAlign == "Center" and CENTER or LEFT, TextColor3 = Library.Theme.TitleColor,
+		TextXAlignment = cfg.TitleAlign == "Left" and LEFT or CENTER, TextColor3 = Library.Theme.TitleColor,
 	}, outer)
 	themed(title, "TextColor3", "TitleColor")
+	setTitleText(title, title.Text)
 	-- boxed tabs sit above the body; the strip is drawn over the body's top outline
 	local inner = box(outer, { Position = UDim2.fromOffset(8, 47), Size = UDim2.new(1, -16, 1, -55) }, "BackgroundColor", "OutlineColor")
 	-- accent colour fading up from the bottom, behind the groupboxes
