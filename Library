@@ -62,7 +62,6 @@ local Library = {
 	AutoIntro = true,
 	Intro = { Structure = 0.45, Row = 0.25, Stagger = 0.035 },
 	LoadedMessage = "Loaded successfully",
-	NotifyStyle = "Section", -- "Section" | "Watermark"
 	NotifyTag = "Priv9", -- title shown on every notification
 	NotifyPosition = UDim2.fromOffset(10, 10), -- top left, under the Roblox top bar
 	NotifyMax = 6, -- oldest notifications are dropped past this
@@ -229,17 +228,18 @@ local function rim(parent, key)
 	return s
 end
 
-local function control(parent, props, class)
-	local f, s = box(parent, props, "MainColor", "Black", class)
-	rim(f, "OutlineColor")
-	return f, s
-end
-
 local function gray(v) return Color3.fromRGB(v, v, v) end
 
 -- Soft top-to-bottom shading. Gradients multiply the object's colour, so themes keep working.
 local function shade(inst, bottom)
 	new("UIGradient", { Rotation = 90, Color = ColorSequence.new(gray(255), gray(bottom or 195)) }, inst)
+end
+
+local function control(parent, props, class)
+	local f, s = box(parent, props, "MainColor", "Black", class)
+	rim(f, "OutlineColor")
+	shade(f, 205)
+	return f, s
 end
 
 -- A highlight that sweeps along a line ("sweep") or rotates around an outline ("spin").
@@ -875,6 +875,8 @@ function Groupbox:AddButton(textOrCfg, func)
 				end
 				armed = false
 			end
+			btn.BackgroundColor3 = Library.Theme.AccentColor
+			tween(btn, 0.3, { BackgroundColor3 = Library.Theme.MainColor })
 			if cfg.Func then task.spawn(cfg.Func) end
 		end)
 		local obj = { Button = btn }
@@ -903,10 +905,15 @@ function Groupbox:AddToggle(idx, cfg)
 	local caption = label({
 		Text = name, TextColor3 = Library.Theme.FontColor, Position = UDim2.fromOffset(19, 0), Size = UDim2.new(1, -19, 1, 0),
 	}, btn)
+	local hovering = false
 	local function paintState()
 		local tagged = Library.StateTags and state ~= "Normal"
 		caption.Text = tagged and (name .. " [" .. state .. "]") or name
-		caption.TextColor3 = Library.Theme[STATE_COLORS[state]]
+		local color = Library.Theme[STATE_COLORS[state]]
+		if state == "Normal" and not obj.Value and not hovering then
+			color = color:Lerp(Library.Theme.MainColor, 0.4)
+		end
+		caption.TextColor3 = color
 	end
 	bindFn(caption, paintState)
 	obj.State = state
@@ -924,16 +931,26 @@ function Groupbox:AddToggle(idx, cfg)
 	bindFn(cell, function() paintCell(false) end)
 	hoverOutline(btn, stroke)
 	attachTooltip(btn, cfg.Tooltip)
+	btn.MouseEnter:Connect(function()
+		hovering = true
+		paintState()
+	end)
+	btn.MouseLeave:Connect(function()
+		hovering = false
+		paintState()
+	end)
 
 	function obj:SetValue(v, silent)
 		v = v == true
 		if v == self.Value then return end
 		self.Value = v
 		paintCell(true)
+		paintState()
 		if not silent then emit(self, v) end
 	end
 	obj.Value = cfg.Default == true
 	paintCell(false)
+	paintState()
 	btn.MouseButton1Click:Connect(function() obj:SetValue(not obj.Value) end)
 
 	Library.Toggles[idx] = obj
@@ -951,6 +968,9 @@ function Groupbox:AddSlider(idx, cfg)
 	local bar = control(row, { Position = UDim2.fromOffset(0, compact and 0 or 17), Size = UDim2.new(1, 0, 0, 14), ClipsDescendants = true })
 	local fill = new("Frame", { BorderSizePixel = 0, Size = UDim2.fromScale(0, 1) }, bar)
 	themed(fill, "BackgroundColor3", "SliderColor")
+	shade(fill, 170)
+	new("Frame", { BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0),
+		Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.4 }, fill)
 	local shown = label({ Size = UDim2.fromScale(1, 1), TextXAlignment = CENTER, ZIndex = 2 }, bar)
 	attachTooltip(bar, cfg.Tooltip)
 
@@ -1127,7 +1147,7 @@ function Groupbox:AddInput(idx, cfg)
 	local hasText = cfg.Text ~= nil
 	local row = self:_row((hasText and 17 or 0) + 20)
 	if hasText then label({ Text = cfg.Text, Size = UDim2.new(1, 0, 0, 14) }, row) end
-	local holder = control(row, { Position = UDim2.fromOffset(0, hasText and 17 or 0), Size = UDim2.new(1, 0, 0, 20), ClipsDescendants = true })
+	local holder, holderStroke = control(row, { Position = UDim2.fromOffset(0, hasText and 17 or 0), Size = UDim2.new(1, 0, 0, 20), ClipsDescendants = true })
 	local tb = new("TextBox", {
 		BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(6, 0), Size = UDim2.new(1, -12, 1, 0),
 		Text = tostring(cfg.Default or ""), PlaceholderText = cfg.Placeholder or "", PlaceholderColor3 = Color3.fromRGB(128, 128, 128),
@@ -1136,6 +1156,8 @@ function Groupbox:AddInput(idx, cfg)
 	applyFont(tb)
 	themed(tb, "TextColor3", "FontColor")
 	attachTooltip(holder, cfg.Tooltip)
+	tb.Focused:Connect(function() tween(holderStroke, 0.15, { Color = Library.Theme.AccentColor }) end)
+	tb.FocusLost:Connect(function() tween(holderStroke, 0.25, { Color = Library.Theme.Black }) end)
 
 	local obj = newObj("Input", cfg)
 	obj.Value = tb.Text
@@ -1329,14 +1351,6 @@ function Library:BuildInterfaceSettings(tab)
 	g:AddSlider("LinoriaUI_DimStrength", {
 		Text = "Dim strength", Default = math.floor(self.Backdrop.Strength * 100 + 0.5), Min = 0, Max = 80, Suffix = "%",
 		Callback = function(v) self:SetBackdrop({ Strength = v / 100 }) end,
-	})
-	g:AddDropdown("LinoriaUI_NotifyStyle", {
-		Text = "Notification style", Values = { "Section", "Watermark" }, Default = self.NotifyStyle,
-		Callback = function(v)
-			if not v or v == self.NotifyStyle then return end
-			self.NotifyStyle = v
-			self:Notify("Notification style: " .. v, 3)
-		end,
 	})
 	g:AddDivider()
 	g:AddToggle("LinoriaUI_TextOutline", {
@@ -1902,51 +1916,25 @@ function Library:SetKeybindListVisible(v)
 	if self._kbFrame then self._kbFrame.Visible = self.KeybindListVisible end
 end
 
--- style: "Section" (title on a divider, text below) or "Watermark" (accent border, one line).
--- Defaults to Library.NotifyStyle.
-function Library:Notify(text, duration, style)
+-- One line in the watermark's style: "Priv9 | message" with an accent border.
+function Library:Notify(text, duration)
 	self:_init()
-	text = tostring(text)
 	duration = tonumber(duration) or 5
-	style = style or self.NotifyStyle
 	self._notifyN = (self._notifyN or 0) + 1
-	local theme = self.Theme
 	local function escape(str) return (tostring(str):gsub("[&<>\"']", XML_ESCAPES)) end
 	local stops = self.TitleColors
 	local tag = (stops and #stops >= 2) and gradientText(self.NotifyTag, stops) or escape(self.NotifyTag)
 
 	-- the list layout owns the holder's position, so the entry slides inside it
 	local holder = plain(self._notifyHost, { Size = UDim2.new(), LayoutOrder = self._notifyN })
-	local entry = box(holder, { Size = UDim2.new(), ZIndex = 1 },
-		style == "Section" and "BackgroundColor" or "MainColor", "Black", "Frame", true)
-	local border = rim(entry)
-	border.Color = style == "Watermark" and theme.NotifyColor or theme.OutlineColor
+	local entry = box(holder, { Size = UDim2.new(), ZIndex = 1 }, "MainColor", "Black", "Frame", true)
+	rim(entry).Color = self.Theme.NotifyColor
+	shade(entry, 190)
 
-	-- content sizes itself, and the entry copies that size so the decorations can use scale sizes
+	-- content sizes itself, and the entry copies that size so the border can use a scale size
 	local content = plain(entry, { Size = UDim2.new(), AutomaticSize = XY, ZIndex = 3 })
-	listLayout(content, 2)
-	local function line(props, order)
-		props.Size, props.AutomaticSize, props.LayoutOrder = UDim2.new(), XY, order
-		return label(props, content)
-	end
-
-	if style == "Watermark" then
-		pad(content, 9, 9, 6, 5)
-		shade(entry, 190)
-		line({ RichText = true, Text = tag .. " | " .. escape(text) }, 1)
-	else
-		plain(content, { Size = UDim2.fromOffset(184, 0), LayoutOrder = 0 }) -- minimum width
-		pad(content, 9, 9, 21, 6)
-		local header = plain(entry, { Position = UDim2.fromOffset(0, 4), Size = UDim2.new(1, 0, 0, 14), ZIndex = 3 })
-		new("Frame", { BorderSizePixel = 0, BackgroundColor3 = theme.OutlineColor,
-			Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.new(1, -16, 0, 1) }, header)
-		local caption = label({ RichText = true, Text = tag, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0),
-			Size = UDim2.new(0, 0, 1, 0), AutomaticSize = AX, TextXAlignment = CENTER, ZIndex = 2 }, header)
-		caption.BackgroundTransparency, caption.BorderSizePixel = 0, 0
-		caption.BackgroundColor3 = theme.BackgroundColor
-		pad(caption, 6, 6)
-		line({ Text = text }, 1)
-	end
+	pad(content, 9, 9, 6, 5)
+	label({ RichText = true, Size = UDim2.new(), AutomaticSize = XY, Text = tag .. " | " .. escape(text) }, content)
 
 	local collapsing = false
 	local function fit()
