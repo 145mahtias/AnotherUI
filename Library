@@ -47,7 +47,7 @@ local Library = {
 	Glow = { Enabled = false, Size = 6, Transparency = 0.75 }, -- its colour is Theme.GlowColor
 	-- ProggyClean is a pixel font. 12 is estimated from a screenshot to map it 1:1; change with :SetTextSize.
 	TextSize = 12,
-	TitleSizeBonus = 3, -- titles are drawn this many pixels larger than TextSize
+	TitleSizeBonus = 0, -- extra pixels for titles over TextSize
 	UsePixelFont = true, -- false: LinoriaLib's own font (Enum.Font.Code)
 	TextOutline = true, -- change with :SetTextOutline
 	Scale = 1, -- change with :SetScale
@@ -62,6 +62,9 @@ local Library = {
 	AutoIntro = true,
 	Intro = { Structure = 0.45, Row = 0.25, Stagger = 0.035 },
 	LoadedMessage = "Loaded successfully",
+	NotifyTag = "Priv9", -- the [tag] in front of every notification
+	NotifyOffset = 40, -- pixels below the screen centre
+	NotifyMax = 6, -- oldest lines are dropped past this
 	-- Speed: sweeps of the accent lines per second.
 	Effects = { Animated = false, SweepSpeed = 0.35 },
 	-- The window title fades through these, letter by letter (Russian flag order). nil = plain title.
@@ -1472,8 +1475,12 @@ function Library:_init()
 	self._host = plain(self._gui, { Name = "Windows", Size = UDim2.fromScale(1, 1), ZIndex = 10 })
 	self._overlay = plain(self._gui, { Name = "Overlay", Size = UDim2.fromScale(1, 1), ZIndex = 100 })
 
-	self._notifyHost = plain(self._gui, { Name = "Notifications", Position = UDim2.fromOffset(10, 44), Size = UDim2.new(), AutomaticSize = XY, ZIndex = 30 })
-	listLayout(self._notifyHost, 0) -- spacing lives in each holder so removal collapses without a jump
+	self._notifyHost = plain(self._gui, {
+		Name = "Notifications", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, self.NotifyOffset),
+		Size = UDim2.new(), AutomaticSize = XY, ZIndex = 30,
+	})
+	listLayout(self._notifyHost, 2).HorizontalAlignment = Enum.HorizontalAlignment.Center
+	self._notifyLines = {}
 	local kbHost = plain(self._gui, { Name = "KeybindHost", Size = UDim2.fromScale(1, 1), ZIndex = 20 })
 
 	local kb = box(kbHost, {
@@ -1486,8 +1493,7 @@ function Library:_init()
 	local list = plain(kb, { Size = UDim2.new(), AutomaticSize = XY })
 	listLayout(list, 0)
 	pad(list, 8, 8, 6, 6)
-	-- the offset width doubles as the list's minimum width
-	local kbTitle = titleLabel({ Name = "Title", Size = UDim2.fromOffset(170, 16), AutomaticSize = XY, LayoutOrder = 1 }, list)
+	local kbTitle = titleLabel({ Name = "Title", Size = UDim2.fromOffset(0, 14), AutomaticSize = XY, LayoutOrder = 1 }, list)
 	setTitleText(kbTitle, "Keybinds")
 	self._kbFrame, self._kbList = kb, list
 	kb.Visible = self.KeybindListVisible
@@ -1887,51 +1893,34 @@ function Library:SetKeybindListVisible(v)
 	if self._kbFrame then self._kbFrame.Visible = self.KeybindListVisible end
 end
 
+-- Cheat-style log under the crosshair: "[Tag] message", no box, fades in and out.
 function Library:Notify(text, duration)
 	self:_init()
 	duration = tonumber(duration) or 5
 	self._notifyN = (self._notifyN or 0) + 1
-	-- The list layout owns the holder's position, so the visible entry slides inside it.
-	local holder = plain(self._notifyHost, { Size = UDim2.new(), LayoutOrder = self._notifyN })
-	local entry = box(holder, {
-		Size = UDim2.new(), AutomaticSize = XY, Position = UDim2.fromOffset(-10000, 0),
-	}, "MainColor", "OutlineColor", "Frame", true)
-	local l = label({ Text = tostring(text), Size = UDim2.new(), AutomaticSize = XY }, entry)
-	pad(l, 10, 8, 4, 8)
-	local left = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(0, 2, 1, 0), BackgroundColor3 = self.Theme.NotifyColor }, entry)
-	local bar = new("Frame", {
-		BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1),
-		Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = self.Theme.NotifyColor,
-	}, entry)
+	local function escape(str) return (tostring(str):gsub("[&<>\"']", XML_ESCAPES)) end
+	local line = label({
+		RichText = true, Size = UDim2.new(), AutomaticSize = XY, LayoutOrder = self._notifyN,
+		TextXAlignment = CENTER, TextTransparency = 1,
+		Text = string.format('<font color="#%s">[%s]</font> %s', colorToHex(self.Theme.NotifyColor), escape(self.NotifyTag), escape(text)),
+	}, self._notifyHost)
+	line.TextStrokeTransparency = 1
 
-	local collapsing = false
-	local function fit()
-		if not collapsing then holder.Size = UDim2.fromOffset(entry.AbsoluteSize.X, entry.AbsoluteSize.Y + 5) end
-	end
-	entry:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-	fit()
+	table.insert(self._notifyLines, line)
+	while #self._notifyLines > self.NotifyMax do table.remove(self._notifyLines, 1):Destroy() end
 
-	local slide = self.Anim.Notify
-	task.spawn(function()
-		task.wait() -- let AutomaticSize settle before measuring the start offset
-		if not entry.Parent then return end
-		entry.Position = UDim2.fromOffset(-(entry.AbsoluteSize.X + 20), 0)
-		tween(entry, slide, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
-		task.wait(slide)
-		if not entry.Parent then return end
-		tween(bar, duration, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear)
-		task.wait(duration)
-		if not entry.Parent then return end
-		tween(entry, slide, { Position = UDim2.fromOffset(-(entry.AbsoluteSize.X + 20), 0) },
-			Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-		task.wait(slide)
-		if not holder.Parent then return end
-		collapsing = true
-		tween(holder, 0.15, { Size = UDim2.fromOffset(holder.Size.X.Offset, 0) })
-		task.wait(0.15)
-		holder:Destroy()
+	local fade = self.Anim.Notify
+	tween(line, fade, { TextTransparency = 0, TextStrokeTransparency = self.TextOutline and 0 or 1 })
+	task.delay(fade + duration, function()
+		if not line.Parent then return end
+		tween(line, fade, { TextTransparency = 1, TextStrokeTransparency = 1 })
+		task.delay(fade, function()
+			local index = table.find(self._notifyLines, line)
+			if index then table.remove(self._notifyLines, index) end
+			line:Destroy()
+		end)
 	end)
-	return left
+	return line
 end
 
 -- Config: plain tables (JSON-friendly) and file wrappers. Unknown or wrongly typed fields are ignored.
