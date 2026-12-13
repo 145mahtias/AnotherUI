@@ -61,13 +61,15 @@ local Library = {
 	-- Speeds: sweeps of the accent lines per second, and degrees per second for the rotating outlines.
 	Effects = { Animated = true, SweepSpeed = 0.35, SpinSpeed = 60 },
 	StateTags = true, -- shows [Warning] / [Danger] after a toggle name; Normal never shows a tag
+	-- Dim: darkens the game behind the menu (0 = none, 1 = black). Tint: accent fade inside the window.
+	Backdrop = { Dim = true, Strength = 0.4, Tint = true },
 	AutoInterfaceSettings = true, -- adds the "Interface" groupbox to a tab named "Settings"
 	FontLoaded = false,
 	ConfigFolder = "LinoriaRbx",
 	Visible = true,
 	Unloaded = false,
 	KeybindListVisible = false,
-	_conns = {}, _scales = {}, _gradients = {}, _glows = {}, _binds = {}, _keypickers = {}, _windows = {}, _onUnload = {},
+	_conns = {}, _scales = {}, _tints = {}, _gradients = {}, _glows = {}, _binds = {}, _keypickers = {}, _windows = {}, _onUnload = {},
 }
 
 -- pure helpers ------------------------------------------------------------------------------
@@ -1197,6 +1199,18 @@ function Library:BuildInterfaceSettings(tab)
 		Text = "Animated accents", Default = self.Effects.Animated,
 		Callback = function(v) self:SetAnimatedAccents(v) end,
 	})
+	g:AddToggle("LinoriaUI_Tint", {
+		Text = "Window fade", Default = self.Backdrop.Tint,
+		Callback = function(v) self:SetBackdrop({ Tint = v }) end,
+	})
+	g:AddToggle("LinoriaUI_Dim", {
+		Text = "Screen dim", Default = self.Backdrop.Dim,
+		Callback = function(v) self:SetBackdrop({ Dim = v }) end,
+	})
+	g:AddSlider("LinoriaUI_DimStrength", {
+		Text = "Dim strength", Default = math.floor(self.Backdrop.Strength * 100 + 0.5), Min = 0, Max = 80, Suffix = "%",
+		Callback = function(v) self:SetBackdrop({ Strength = v / 100 }) end,
+	})
 	g:AddDivider()
 	g:AddToggle("LinoriaUI_TextOutline", {
 		Text = "Text outline", Default = self.TextOutline,
@@ -1330,6 +1344,11 @@ function Library:_init()
 		Name = "LinoriaRbx", ResetOnSpawn = false, DisplayOrder = 999,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = false,
 	}, resolveParent())
+	-- Behind everything else. It starts above the screen so the Roblox top bar area is covered too.
+	self._dim = new("Frame", {
+		Name = "Backdrop", BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, -100), Size = UDim2.new(1, 0, 1, 100), ZIndex = -1,
+	}, self._gui)
 	self._host = plain(self._gui, { Name = "Windows", Size = UDim2.fromScale(1, 1), ZIndex = 10 })
 	self._overlay = plain(self._gui, { Name = "Overlay", Size = UDim2.fromScale(1, 1), ZIndex = 100 })
 
@@ -1386,10 +1405,18 @@ function Library:_init()
 end
 
 function Library:UpdateColors()
-	for n = #self._binds, 1, -1 do
-		local b = self._binds[n]
-		if b.inst.Parent then b.apply() else table.remove(self._binds, n) end
+	-- Creation order matters: a later binding (a toggle's on colour) must override the earlier base colour.
+	local binds, kept, n = self._binds, 0, 1
+	while n <= #binds do
+		local b = binds[n]
+		if b.inst.Parent then
+			kept += 1
+			binds[kept] = b
+			b.apply()
+		end
+		n += 1
 	end
+	for i = #binds, kept + 1, -1 do binds[i] = nil end
 	self:_refreshGlows()
 	self:_refreshKeybinds()
 end
@@ -1484,6 +1511,17 @@ function Library:CreateWindow(cfg)
 		TextXAlignment = cfg.TitleAlign == "Left" and LEFT or CENTER,
 	}, outer)
 	local inner = box(outer, { Position = UDim2.fromOffset(8, 24), Size = UDim2.new(1, -16, 1, -32) }, "BackgroundColor", "OutlineColor")
+	-- accent colour fading up from the bottom, behind the groupboxes
+	local tint = new("Frame", {
+		Name = "Tint", BorderSizePixel = 0, BackgroundTransparency = 0, ZIndex = 0, Visible = Library.Backdrop.Tint,
+		AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.fromScale(1, 0.65),
+	}, inner)
+	themed(tint, "BackgroundColor3", "AccentColor")
+	new("UIGradient", {
+		Rotation = 90,
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.8) }),
+	}, tint)
+	table.insert(Library._tints, tint)
 	local strip = plain(inner, { Size = UDim2.new(1, 0, 0, 22) })
 	listLayout(strip, 0, true)
 	local area = plain(inner, { Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 1, -22) })
@@ -1539,6 +1577,20 @@ local function fadeIn(list, duration)
 	end
 end
 
+function Library:_applyDim(duration)
+	if not self._dim or not self._dimReady then return end
+	local shown = self.Visible and self.Backdrop.Dim
+	tween(self._dim, duration, { BackgroundTransparency = shown and 1 - self.Backdrop.Strength or 1 })
+end
+
+-- changes: any of Dim, Strength, Tint
+function Library:SetBackdrop(changes)
+	for k, v in pairs(changes) do self.Backdrop[k] = v end
+	self.Backdrop.Strength = math.clamp(self.Backdrop.Strength, 0, 1)
+	for _, tint in ipairs(self._tints) do tint.Visible = self.Backdrop.Tint end
+	self:_applyDim(self.Anim.Toggle)
+end
+
 -- Fades the menu and configs window in or out. Pressing again mid-fade reverses from where it is.
 function Library:Toggle()
 	if not self._host or self._introRunning then return end
@@ -1562,6 +1614,8 @@ function Library:Toggle()
 	end
 
 	local duration = self.Anim.Toggle
+	self._dimReady = true
+	self:_applyDim(duration)
 	if self.Visible then self._host.Visible = true end
 	for _, item in ipairs(self._fade) do
 		if item.inst.Parent then tween(item.inst, duration, self.Visible and item.goal or item.hidden) end
@@ -1606,6 +1660,8 @@ function Library:PlayIntro()
 	end
 	table.sort(rows, function(a, b) return a.order < b.order end) -- both columns fill top-down together
 	local intro = self.Intro
+	self._dimReady = true
+	self:_applyDim(intro.Structure)
 	task.spawn(function()
 		fadeIn(structure, intro.Structure)
 		task.wait(intro.Structure)
