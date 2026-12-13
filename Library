@@ -7,6 +7,7 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 
 local FALLBACK_FONT = Enum.Font.Code
 local fontFace = nil -- set by Library:_ensureFont; nil means the fallback font is in use
@@ -53,6 +54,8 @@ local Library = {
 	AutoIntro = true,
 	Intro = { Structure = 0.45, Row = 0.25, Stagger = 0.035 },
 	LoadedMessage = "Loaded successfully",
+	-- Speeds: sweeps of the accent lines per second, and degrees per second for the rotating outlines.
+	Effects = { Animated = true, SweepSpeed = 0.35, SpinSpeed = 60 },
 	StateTags = true, -- shows [Warning] / [Danger] after a toggle name; Normal never shows a tag
 	AutoInterfaceSettings = true, -- adds the "Interface" groupbox to a tab named "Settings"
 	FontLoaded = false,
@@ -60,7 +63,7 @@ local Library = {
 	Visible = true,
 	Unloaded = false,
 	KeybindListVisible = false,
-	_conns = {}, _scales = {}, _glows = {}, _binds = {}, _keypickers = {}, _windows = {}, _onUnload = {},
+	_conns = {}, _scales = {}, _gradients = {}, _glows = {}, _binds = {}, _keypickers = {}, _windows = {}, _onUnload = {},
 }
 
 -- pure helpers ------------------------------------------------------------------------------
@@ -178,9 +181,54 @@ local function box(parent, props, bg, outline, class, static)
 	return f, s
 end
 
+local function gray(v) return Color3.fromRGB(v, v, v) end
+
+-- Soft top-to-bottom shading. Gradients multiply the object's colour, so themes keep working.
+local function shade(inst, bottom)
+	new("UIGradient", { Rotation = 90, Color = ColorSequence.new(gray(255), gray(bottom or 195)) }, inst)
+end
+
+-- A highlight that sweeps along a line ("sweep") or rotates around an outline ("spin").
+local function shimmer(parent, mode)
+	local gradient = new("UIGradient", {
+		Rotation = mode == "spin" and 45 or 0,
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, gray(110)), ColorSequenceKeypoint.new(0.5, gray(255)),
+			ColorSequenceKeypoint.new(1, gray(110)),
+		}),
+	}, parent)
+	table.insert(Library._gradients, { inst = gradient, mode = mode })
+end
+
+function Library:_stepEffects(dt)
+	local fx = self.Effects
+	if not (fx.Animated and self.Visible) then return end
+	self._phase = ((self._phase or 0) + dt * fx.SweepSpeed) % 1
+	self._angle = ((self._angle or 45) + dt * fx.SpinSpeed) % 360
+	for n = #self._gradients, 1, -1 do
+		local g = self._gradients[n]
+		if not g.inst.Parent then
+			table.remove(self._gradients, n)
+		elseif g.mode == "spin" then
+			g.inst.Rotation = self._angle
+		else
+			g.inst.Offset = Vector2.new(self._phase * 2 - 1, 0)
+		end
+	end
+end
+
+function Library:SetAnimatedAccents(enabled)
+	self.Effects.Animated = enabled == true
+	if self.Effects.Animated then return end
+	for _, g in ipairs(self._gradients) do
+		if g.mode == "spin" then g.inst.Rotation = 45 else g.inst.Offset = Vector2.new(0, 0) end
+	end
+end
+
 local function accentLine(parent)
 	local l = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 2), ZIndex = 2 }, parent)
 	themed(l, "BackgroundColor3", "AccentColor")
+	shimmer(l, "sweep")
 	return l
 end
 
@@ -304,8 +352,8 @@ local function pad(parent, l, r, t, b)
 end
 
 local function hoverOutline(btn, stroke)
-	btn.MouseEnter:Connect(function() stroke.Color = Library.Theme.AccentColor end)
-	btn.MouseLeave:Connect(function() stroke.Color = Library.Theme.OutlineColor end)
+	btn.MouseEnter:Connect(function() tween(stroke, 0.15, { Color = Library.Theme.AccentColor }) end)
+	btn.MouseLeave:Connect(function() tween(stroke, 0.25, { Color = Library.Theme.OutlineColor }) end)
 end
 
 local function attachTooltip(inst, text)
@@ -753,6 +801,7 @@ function Groupbox:AddToggle(idx, cfg)
 		return true
 	end
 	bindFn(cell, function() cell.BackgroundColor3 = obj.Value and Library.Theme.AccentColor or Library.Theme.MainColor end)
+	shade(cell, 170)
 	hoverOutline(btn, stroke)
 	attachTooltip(btn, cfg.Tooltip)
 
@@ -760,7 +809,7 @@ function Groupbox:AddToggle(idx, cfg)
 		v = v == true
 		if v == self.Value then return end
 		self.Value = v
-		cell.BackgroundColor3 = v and Library.Theme.AccentColor or Library.Theme.MainColor
+		tween(cell, 0.15, { BackgroundColor3 = v and Library.Theme.AccentColor or Library.Theme.MainColor })
 		if not silent then emit(self, v) end
 	end
 	obj.Value = cfg.Default == true
@@ -782,6 +831,7 @@ function Groupbox:AddSlider(idx, cfg)
 	local bar = box(row, { Position = UDim2.fromOffset(0, compact and 0 or 17), Size = UDim2.new(1, 0, 0, 14), ClipsDescendants = true }, "MainColor", "OutlineColor")
 	local fill = new("Frame", { BorderSizePixel = 0, Size = UDim2.fromScale(0, 1) }, bar)
 	themed(fill, "BackgroundColor3", "AccentColor")
+	shade(fill, 140)
 	local shown = label({ Size = UDim2.fromScale(1, 1), TextXAlignment = CENTER, ZIndex = 2 }, bar)
 	attachTooltip(bar, cfg.Tooltip)
 
@@ -1008,17 +1058,21 @@ end
 local function newGroupbox(parent, name, order)
 	local f = box(parent, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, LayoutOrder = order }, "MainColor", "OutlineColor")
 	accentLine(f)
+	shade(f, 205)
 	local col = plain(f, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY })
 	listLayout(col, 4)
 	pad(col, 6, 6, 5, 6)
 	label({ Text = name, Size = UDim2.new(1, 0, 0, 16), LayoutOrder = 0 }, col)
-	local g = setmetatable({ _content = newContent(col, 1), _n = 0, Frame = f }, Groupbox)
+	local rule = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), LayoutOrder = 1 }, col)
+	themed(rule, "BackgroundColor3", "OutlineColor")
+	local g = setmetatable({ _content = newContent(col, 2), _n = 0, Frame = f }, Groupbox)
 	return g
 end
 
 local function newTabbox(parent, order)
 	local f = box(parent, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, LayoutOrder = order }, "MainColor", "OutlineColor")
 	accentLine(f)
+	shade(f, 205)
 	local strip = plain(f, { Position = UDim2.fromOffset(0, 2), Size = UDim2.new(1, 0, 0, 20) })
 	listLayout(strip, 0, true)
 	local pages = plain(f, { Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY })
@@ -1131,6 +1185,10 @@ function Library:BuildInterfaceSettings(tab) -- size sliders apply on release, a
 		Title = "Glow color", Default = glow.Color,
 		Callback = function(c) self:SetGlow({ Color = c }) end,
 	})
+	g:AddToggle("LinoriaUI_Animated", {
+		Text = "Animated accents", Default = self.Effects.Animated,
+		Callback = function(v) self:SetAnimatedAccents(v) end,
+	})
 	g:AddDivider()
 	g:AddToggle("LinoriaUI_TextOutline", {
 		Text = "Text outline", Default = self.TextOutline,
@@ -1142,12 +1200,28 @@ function Library:BuildInterfaceSettings(tab) -- size sliders apply on release, a
 	})
 end
 
+function Window:_moveIndicator(animate)
+	local btn = self._active and self._active._button
+	if not btn then return end
+	local goal = {
+		Position = UDim2.fromOffset((btn.AbsolutePosition.X - self._strip.AbsolutePosition.X) / Library.Scale, 21),
+		Size = UDim2.fromOffset(btn.AbsoluteSize.X / Library.Scale, 1),
+	}
+	if animate then
+		tween(self._indicator, 0.2, goal)
+	else
+		self._indicator.Position, self._indicator.Size = goal.Position, goal.Size
+	end
+end
+
 function Window:_select(tab)
+	local animate = self._active ~= nil
 	self._active = tab
 	for _, t in ipairs(self._tabs) do
 		t._page.Visible = t == tab
 		t._refresh()
 	end
+	self:_moveIndicator(animate)
 end
 
 function Window:SetTitle(text) self._title.Text = text end
@@ -1156,6 +1230,12 @@ function Window:AddTab(name)
 	local tab = setmetatable({ _window = self, _tabs = nil }, Tab)
 	local btn = textButton({ Text = name, AutomaticSize = AX, Size = UDim2.fromOffset(0, 22), LayoutOrder = #self._tabs + 1 }, self._strip)
 	pad(btn, 12, 12)
+	tab._button = btn
+	for _, prop in ipairs({ "AbsolutePosition", "AbsoluteSize" }) do
+		btn:GetPropertyChangedSignal(prop):Connect(function()
+			if self._active == tab then task.defer(function() self:_moveIndicator(false) end) end
+		end)
+	end
 	tab._refresh = function()
 		local on = self._active == tab
 		btn.BackgroundColor3 = on and Library.Theme.MainColor or Library.Theme.BackgroundColor
@@ -1252,7 +1332,9 @@ function Library:_init()
 	local kb = box(kbHost, {
 		Name = "Keybinds", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0),
 		Size = UDim2.new(), AutomaticSize = XY, Visible = false, ZIndex = 2,
-	}, "MainColor", "OutlineColor")
+	}, "MainColor", "AccentColor")
+	shimmer(kb:FindFirstChildOfClass("UIStroke"), "spin")
+	shade(kb, 190)
 	accentLine(kb)
 	addScale(kb)
 	attachGlow(kb)
@@ -1263,6 +1345,7 @@ function Library:_init()
 	self._kbFrame, self._kbList = kb, list
 	kb.Visible = self.KeybindListVisible
 
+	self:_connect(RunService.RenderStepped, function(dt) self:_stepEffects(dt) end)
 	self:_connect(UserInputService.InputBegan, function(i)
 		if self._pickingKey then
 			self._pickingKey(i)
@@ -1339,6 +1422,12 @@ function Library:CreateWindow(cfg)
 	}, "MainColor", "Black")
 	addScale(outer)
 	attachGlow(outer)
+	shade(outer, 180)
+	-- black outer outline (above), then a rotating accent outline just inside it
+	local rim = plain(outer, { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2) })
+	local rimStroke = new("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter }, rim)
+	themed(rimStroke, "Color", "AccentColor")
+	shimmer(rimStroke, "spin")
 	accentLine(outer)
 	local title = label({
 		Text = cfg.Title or "Window", Position = UDim2.fromOffset(8, 3), Size = UDim2.new(1, -16, 0, 20),
@@ -1349,7 +1438,10 @@ function Library:CreateWindow(cfg)
 	listLayout(strip, 0, true)
 	local area = plain(inner, { Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 1, -22) })
 
-	local win = setmetatable({ Frame = outer, _title = title, _strip = strip, _area = area, _tabs = {} }, Window)
+	local indicator = new("Frame", { BorderSizePixel = 0, Size = UDim2.fromOffset(0, 1), ZIndex = 3 }, inner)
+	themed(indicator, "BackgroundColor3", "AccentColor")
+
+	local win = setmetatable({ _indicator = indicator, Frame = outer, _title = title, _strip = strip, _area = area, _tabs = {} }, Window)
 	table.insert(self._windows, win)
 
 	outer.InputBegan:Connect(function(i)
