@@ -62,8 +62,8 @@ local Library = {
 	AutoIntro = true,
 	Intro = { Structure = 0.45, Row = 0.25, Stagger = 0.035 },
 	LoadedMessage = "Loaded successfully",
-	NotifyStyle = "Section", -- "Card" | "Watermark" | "Section"
-	NotifyTag = "Priv9", -- name shown by the Card and Watermark styles
+	NotifyStyle = "Section", -- "Section" | "Watermark"
+	NotifyTag = "Priv9", -- title shown on every notification
 	NotifyPosition = UDim2.fromOffset(10, 10), -- top left, under the Roblox top bar
 	NotifyMax = 6, -- oldest notifications are dropped past this
 	-- Speed: sweeps of the accent lines per second.
@@ -1331,7 +1331,7 @@ function Library:BuildInterfaceSettings(tab)
 		Callback = function(v) self:SetBackdrop({ Strength = v / 100 }) end,
 	})
 	g:AddDropdown("LinoriaUI_NotifyStyle", {
-		Text = "Notification style", Values = { "Card", "Watermark", "Section" }, Default = self.NotifyStyle,
+		Text = "Notification style", Values = { "Section", "Watermark" }, Default = self.NotifyStyle,
 		Callback = function(v)
 			if not v or v == self.NotifyStyle then return end
 			self.NotifyStyle = v
@@ -1902,8 +1902,8 @@ function Library:SetKeybindListVisible(v)
 	if self._kbFrame then self._kbFrame.Visible = self.KeybindListVisible end
 end
 
--- style: "Card" (gradient tag, top line, timer), "Watermark" (accent border, one line)
--- or "Section" (captioned divider). Defaults to Library.NotifyStyle.
+-- style: "Section" (title on a divider, text below) or "Watermark" (accent border, one line).
+-- Defaults to Library.NotifyStyle.
 function Library:Notify(text, duration, style)
 	self:_init()
 	text = tostring(text)
@@ -1930,33 +1930,22 @@ function Library:Notify(text, duration, style)
 		return label(props, content)
 	end
 
-	local timer = nil
 	if style == "Watermark" then
 		pad(content, 9, 9, 6, 5)
 		shade(entry, 190)
 		line({ RichText = true, Text = tag .. " | " .. escape(text) }, 1)
 	else
 		plain(content, { Size = UDim2.fromOffset(184, 0), LayoutOrder = 0 }) -- minimum width
-		if style == "Section" then
-			pad(content, 9, 9, 19, 6)
-			local header = plain(entry, { Position = UDim2.fromOffset(0, 4), Size = UDim2.new(1, 0, 0, 14), ZIndex = 3 })
-			new("Frame", { BorderSizePixel = 0, BackgroundColor3 = theme.OutlineColor,
-				Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.new(1, -16, 0, 1) }, header)
-			local caption = label({ Text = "Notification", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0),
-				Size = UDim2.new(0, 0, 1, 0), AutomaticSize = AX, TextXAlignment = CENTER, ZIndex = 2 }, header)
-			caption.BackgroundTransparency, caption.BorderSizePixel = 0, 0
-			caption.BackgroundColor3 = theme.BackgroundColor
-			pad(caption, 6, 6)
-			line({ Text = text }, 1)
-		else -- Card
-			pad(content, 9, 9, 7, 9)
-			line({ RichText = true, Text = tag }, 1)
-			line({ Text = text }, 2)
-			new("Frame", { BorderSizePixel = 0, BackgroundColor3 = theme.NotifyColor,
-				Size = UDim2.new(1, 0, 0, 2), ZIndex = 4 }, entry)
-			timer = new("Frame", { BorderSizePixel = 0, BackgroundColor3 = theme.NotifyColor, AnchorPoint = Vector2.new(0, 1),
-				Position = UDim2.new(0, 1, 1, -1), Size = UDim2.new(1, -2, 0, 2), ZIndex = 4 }, entry)
-		end
+		pad(content, 9, 9, 21, 6)
+		local header = plain(entry, { Position = UDim2.fromOffset(0, 4), Size = UDim2.new(1, 0, 0, 14), ZIndex = 3 })
+		new("Frame", { BorderSizePixel = 0, BackgroundColor3 = theme.OutlineColor,
+			Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.new(1, -16, 0, 1) }, header)
+		local caption = label({ RichText = true, Text = tag, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0),
+			Size = UDim2.new(0, 0, 1, 0), AutomaticSize = AX, TextXAlignment = CENTER, ZIndex = 2 }, header)
+		caption.BackgroundTransparency, caption.BorderSizePixel = 0, 0
+		caption.BackgroundColor3 = theme.BackgroundColor
+		pad(caption, 6, 6)
+		line({ Text = text }, 1)
 	end
 
 	local collapsing = false
@@ -1980,7 +1969,6 @@ function Library:Notify(text, duration, style)
 		tween(entry, slide, { Position = UDim2.fromOffset(1, 1) }, Enum.EasingStyle.Quint)
 		task.wait(slide)
 		if not holder.Parent then return end
-		if timer then tween(timer, duration, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear) end
 		task.wait(duration)
 		if not holder.Parent then return end
 		tween(entry, slide, { Position = UDim2.fromOffset(-(content.AbsoluteSize.X + 20), 1) },
