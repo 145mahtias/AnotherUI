@@ -50,6 +50,8 @@ local Library = {
 	ForceLandscape = true, -- a window requested taller than wide uses WindowSize instead
 	WindowSize = Vector2.new(760, 460), -- default for CreateWindow
 	MinWindowSize = Vector2.new(480, 260), -- limit for dragging the bottom-right corner
+	-- Name: nil uses the first window title. Position: top middle of the screen (the anchor is top centre).
+	Watermark = { Enabled = true, Name = nil, Separator = " / ", Position = UDim2.new(0.5, 0, 0, 10) },
 	ConfigPanel = true, -- separate configs window, shown and hidden together with the menu
 	-- The intro runs once the script that built the window yields or finishes. Set AutoIntro to false
 	-- and call :PlayIntro() yourself if your script yields while it is still adding widgets.
@@ -1475,6 +1477,8 @@ function Library:CreateWindow(cfg)
 	makeDraggable(outer)
 	addResizeGrip(outer)
 	if self.ConfigPanel then self:_buildConfigPanel(outer, size) end
+	if self.Watermark.Name == nil then self.Watermark.Name = cfg.Title end
+	if self.Watermark.Enabled then self:_ensureWatermark() end
 	if self.AutoIntro and not self._introQueued then
 		self._introQueued = true
 		task.defer(function() self:PlayIntro() end)
@@ -1554,20 +1558,83 @@ function Library:PlayIntro()
 	end)
 end
 
-function Library:SetWatermark(text)
-	self:_init()
-	if not self._wm then
-		local f = box(self._gui, { Name = "Watermark", Position = UDim2.fromOffset(10, 10), Size = UDim2.new(), AutomaticSize = XY, ZIndex = 20 }, "MainColor", "OutlineColor")
-		accentLine(f)
-		self._wmLabel = label({ Size = UDim2.new(), AutomaticSize = XY }, f)
-		pad(self._wmLabel, 8, 8, 5, 4)
-		self._wm = f
+function Library:_updateWatermark()
+	if not self._wm then return end
+	self._wmLabel.Text = table.concat({
+		tostring(self.Watermark.Name or "Menu"),
+		self._gameName or "...",
+		(self._fps and tostring(self._fps) or "--") .. " fps",
+		(self._ping and tostring(self._ping) or "--") .. " ms",
+	}, self.Watermark.Separator)
+end
+
+local function readPing()
+	local ok, value = pcall(function()
+		return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+	end)
+	if ok and type(value) == "number" and value == value and value >= 0 and value < 100000 then
+		return math.floor(value + 0.5)
 	end
-	self._wmLabel.Text = tostring(text)
+	return nil
+end
+
+function Library:_ensureWatermark()
+	self:_init()
+	if self._wm then return end
+	local f = box(self._gui, {
+		Name = "Watermark", AnchorPoint = Vector2.new(0.5, 0), Position = self.Watermark.Position,
+		Size = UDim2.new(), AutomaticSize = XY, ZIndex = 20,
+	}, "MainColor", "OutlineColor")
+	accentLine(f)
+	self._wmLabel = label({ Size = UDim2.new(), AutomaticSize = XY }, f)
+	pad(self._wmLabel, 8, 8, 5, 4)
+	self._wm = f
+
+	f.InputBegan:Connect(function(i)
+		if not isPress(i) then return end
+		local off = xy(i) - f.AbsolutePosition
+		self:_closePopup()
+		self._dragFn = function(m)
+			local vp, size, p = self._gui.AbsoluteSize, f.AbsoluteSize, xy(m) - off
+			-- Position is the top centre, so the text stays centred there when its width changes
+			f.Position = UDim2.fromOffset(
+				math.clamp(p.X, 0, math.max(vp.X - size.X, 0)) + size.X / 2,
+				math.clamp(p.Y, 0, math.max(vp.Y - size.Y, 0)))
+		end
+	end)
+
+	local frames, elapsed = 0, 0
+	self:_connect(RunService.RenderStepped, function(dt)
+		frames += 1
+		elapsed += dt
+		if elapsed < 0.5 then return end
+		self._fps = math.floor(frames / elapsed + 0.5)
+		self._ping = readPing()
+		frames, elapsed = 0, 0
+		if f.Visible then self:_updateWatermark() end
+	end)
+
+	self:_updateWatermark()
+	task.spawn(function() -- GetProductInfo yields
+		local ok, info = pcall(function()
+			return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
+		end)
+		self._gameName = ok and type(info) == "table" and info.Name or game.Name
+		self:_updateWatermark()
+	end)
+end
+
+-- text replaces the name segment; game name, fps and ping are filled in automatically
+function Library:SetWatermark(text)
+	if text ~= nil then self.Watermark.Name = tostring(text) end
+	self:_ensureWatermark()
 	self._wm.Visible = true
+	self:_updateWatermark()
 end
 
 function Library:SetWatermarkVisibility(v)
+	self.Watermark.Enabled = v == true
+	if v then self:_ensureWatermark() end
 	if self._wm then self._wm.Visible = v == true end
 end
 
