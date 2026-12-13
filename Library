@@ -49,6 +49,8 @@ local Library = {
 	Scale = 1, -- change with :SetScale
 	ForceLandscape = true, -- a window requested taller than wide uses WindowSize instead
 	WindowSize = Vector2.new(760, 460), -- default for CreateWindow
+	MinWindowSize = Vector2.new(480, 260), -- limit for dragging the bottom-right corner
+	ConfigPanel = true, -- separate configs window, shown and hidden together with the menu
 	-- The intro runs once the script that built the window yields or finishes. Set AutoIntro to false
 	-- and call :PlayIntro() yourself if your script yields while it is still adding widgets.
 	AutoIntro = true,
@@ -332,6 +334,8 @@ function Library:SetScale(scale)
 end
 
 function Library:SetWindowSize(width, height)
+	width = math.max(math.floor(width), self.MinWindowSize.X)
+	height = math.max(math.floor(height), self.MinWindowSize.Y)
 	self:_closePopup()
 	self.WindowSize = Vector2.new(width, height)
 	for _, win in ipairs(self._windows) do win.Frame.Size = UDim2.fromOffset(width, height) end
@@ -1147,24 +1151,10 @@ local Window = {}
 Window.__index = Window
 
 -- Glow and text options. They are registered widgets, so SaveConfig/LoadConfig include them.
-function Library:BuildInterfaceSettings(tab) -- size sliders apply on release, as the slider itself moves
+function Library:BuildInterfaceSettings(tab)
 	if self._interfaceBuilt then return end
 	self._interfaceBuilt = true
 	local glow = self.Glow
-	local size = tab._window.Frame.Size
-	local s = tab:AddRightGroupbox("UI size")
-	s:AddSlider("LinoriaUI_Scale", {
-		Text = "Scale", Default = math.floor(self.Scale * 100 + 0.5), Min = 70, Max = 150, Suffix = "%", Finished = true,
-		Callback = function(v) self:SetScale(v / 100) end,
-	})
-	local width, height
-	local function resize() self:SetWindowSize(width.Value, height.Value) end
-	width = s:AddSlider("LinoriaUI_Width", {
-		Text = "Width", Default = size.X.Offset, Min = 560, Max = 1100, Finished = true, Callback = resize,
-	})
-	height = s:AddSlider("LinoriaUI_Height", {
-		Text = "Height", Default = size.Y.Offset, Min = 320, Max = 700, Finished = true, Callback = resize,
-	})
 	local g = tab:AddLeftGroupbox("Interface")
 	g:AddToggle("LinoriaUI_Glow", {
 		Text = "Glow", Default = glow.Enabled,
@@ -1410,6 +1400,44 @@ function Library:Unload()
 	if self._gui then self._gui:Destroy() end
 end
 
+local function makeDraggable(frame)
+	frame.InputBegan:Connect(function(i)
+		if not isPress(i) or i.Position.Y - frame.AbsolutePosition.Y > 24 * Library.Scale then return end
+		local off = xy(i) - frame.AbsolutePosition
+		Library:_closePopup()
+		Library._dragFn = function(m)
+			local vp, p = Library._gui.AbsoluteSize, xy(m) - off
+			frame.Position = UDim2.fromOffset(
+				math.clamp(p.X, 60 - frame.AbsoluteSize.X, vp.X - 60),
+				math.clamp(p.Y, 0, vp.Y - 24))
+		end
+	end)
+end
+
+-- Hold and drag the bottom-right corner to stretch the window.
+local function addResizeGrip(frame)
+	local grip = new("TextButton", {
+		Name = "ResizeGrip", Text = "", AutoButtonColor = false, BackgroundTransparency = 1, BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -1, 1, -1), Size = UDim2.fromOffset(16, 16), ZIndex = 5,
+	}, frame)
+	for _, dot in ipairs({ { 11, 3 }, { 11, 7 }, { 7, 7 }, { 11, 11 }, { 7, 11 }, { 3, 11 } }) do
+		local d = new("Frame", { BorderSizePixel = 0, Position = UDim2.fromOffset(dot[1], dot[2]), Size = UDim2.fromOffset(2, 2) }, grip)
+		themed(d, "BackgroundColor3", "AccentColor")
+	end
+	grip.InputBegan:Connect(function(i)
+		if not isPress(i) then return end
+		Library:_closePopup()
+		local start = xy(i)
+		local width, height = frame.Size.X.Offset, frame.Size.Y.Offset
+		Library._dragFn = function(m)
+			local delta, vp = xy(m) - start, Library._gui.AbsoluteSize
+			Library:SetWindowSize(
+				math.min(width + delta.X / Library.Scale, vp.X / Library.Scale),
+				math.min(height + delta.Y / Library.Scale, vp.Y / Library.Scale))
+		end
+	end)
+end
+
 -- cfg: Title, Size (Vector2, default 520x600), Position (UDim2; default centered), TitleAlign ("Center"|"Left")
 function Library:CreateWindow(cfg)
 	self:_init()
@@ -1444,17 +1472,9 @@ function Library:CreateWindow(cfg)
 	local win = setmetatable({ _indicator = indicator, Frame = outer, _title = title, _strip = strip, _area = area, _tabs = {} }, Window)
 	table.insert(self._windows, win)
 
-	outer.InputBegan:Connect(function(i)
-		if not isPress(i) or i.Position.Y - outer.AbsolutePosition.Y > 24 * Library.Scale then return end
-		local off = xy(i) - outer.AbsolutePosition
-		Library:_closePopup()
-		Library._dragFn = function(m)
-			local vp, p = Library._gui.AbsoluteSize, xy(m) - off
-			outer.Position = UDim2.fromOffset(
-				math.clamp(p.X, 60 - outer.AbsoluteSize.X, vp.X - 60),
-				math.clamp(p.Y, 0, vp.Y - 24))
-		end
-	end)
+	makeDraggable(outer)
+	addResizeGrip(outer)
+	if self.ConfigPanel then self:_buildConfigPanel(outer, size) end
 	if self.AutoIntro and not self._introQueued then
 		self._introQueued = true
 		task.defer(function() self:PlayIntro() end)
@@ -1503,6 +1523,7 @@ function Library:PlayIntro()
 	for _, glow in ipairs(self._glows) do
 		if glow.holder.Parent == self._host then prepareFade(glow.holder, false, structure) end
 	end
+	if self._configPanel then prepareFade(self._configPanel, false, structure) end
 	for _, win in ipairs(self._windows) do
 		prepareFade(win.Frame, true, structure)
 		local page = win._active and win._active._page
@@ -1606,6 +1627,8 @@ end
 
 function Library:GetConfig()
 	local out = { Toggles = {}, Options = {} }
+	local win = self._windows[1]
+	if win then out.Window = { win.Frame.Size.X.Offset, win.Frame.Size.Y.Offset } end
 	for idx, t in pairs(self.Toggles) do out.Toggles[idx] = t.Value end
 	for idx, o in pairs(self.Options) do
 		local k = o.Type
@@ -1631,6 +1654,11 @@ end
 
 function Library:ApplyConfig(data)
 	if type(data) ~= "table" then return false end
+	local ws = data.Window
+	if type(ws) == "table" and type(ws[1]) == "number" and type(ws[2]) == "number"
+		and ws[1] > 0 and ws[1] < 10000 and ws[2] > 0 and ws[2] < 10000 then
+		self:SetWindowSize(ws[1], ws[2])
+	end
 	if type(data.Toggles) == "table" then
 		for idx, v in pairs(data.Toggles) do
 			local t = self.Toggles[idx]
@@ -1680,6 +1708,153 @@ function Library:LoadConfig(name)
 	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
 	if not ok then return false, "invalid JSON" end
 	return self:ApplyConfig(data)
+end
+
+function Library:ListConfigs()
+	if not (listfiles and isfolder) then return nil, "file functions unavailable" end
+	local names = {}
+	local ok, err = pcall(function()
+		if not isfolder(self.ConfigFolder) then return end
+		for _, path in ipairs(listfiles(self.ConfigFolder)) do
+			local name = path:match("([^/\\]+)%.json$")
+			if name and name:match("^[%w_%-]+$") then table.insert(names, name) end
+		end
+	end)
+	if not ok then return nil, tostring(err) end
+	table.sort(names)
+	return names
+end
+
+function Library:DeleteConfig(name)
+	if not (delfile and isfile) then return false, "file functions unavailable" end
+	local path = configPath(self, name)
+	if not isfile(path) then return false, "config not found" end
+	local ok, err = pcall(delfile, path)
+	return ok, (not ok) and tostring(err) or nil
+end
+
+-- Separate window for configs. Its widgets are not registered options, so they are never saved.
+function Library:_buildConfigPanel(anchor, anchorSize)
+	if self._configPanel then return end
+	local W, H = 200, 292
+	local at = anchor.Position
+	local panel = box(self._host, {
+		Name = "Configs", Size = UDim2.fromOffset(W, H),
+		Position = UDim2.new(at.X.Scale, at.X.Offset + anchorSize.X * self.Scale + 16, at.Y.Scale, at.Y.Offset),
+	}, "MainColor", "Black")
+	self._configPanel = panel
+	addScale(panel)
+	attachGlow(panel)
+	shade(panel, 180)
+	accentLine(panel)
+	label({ Text = "Configs", Position = UDim2.fromOffset(8, 3), Size = UDim2.new(1, -16, 0, 20), TextXAlignment = CENTER }, panel)
+	local inner = box(panel, { Position = UDim2.fromOffset(8, 24), Size = UDim2.new(1, -16, 1, -32) }, "BackgroundColor", "OutlineColor")
+	makeDraggable(panel)
+
+	local list = box(inner, {
+		Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 0, 110), CanvasSize = UDim2.new(),
+		ScrollBarThickness = 3,
+	}, "MainColor", "OutlineColor", "ScrollingFrame")
+	local holder = box(inner, { Position = UDim2.fromOffset(6, 122), Size = UDim2.new(1, -12, 0, 20), ClipsDescendants = true }, "MainColor", "OutlineColor")
+	local nameBox = new("TextBox", {
+		BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(6, 0), Size = UDim2.new(1, -12, 1, 0),
+		Text = "", PlaceholderText = "config name", PlaceholderColor3 = Color3.fromRGB(128, 128, 128),
+		ClearTextOnFocus = false, TextXAlignment = LEFT,
+	}, holder)
+	applyFont(nameBox)
+	themed(nameBox, "TextColor3", "FontColor")
+	local status = label({
+		Text = "", Position = UDim2.fromOffset(6, 222), Size = UDim2.new(1, -12, 0, 32), TextWrapped = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
+	}, inner)
+
+	local selected, items = nil, {}
+	local function paint()
+		for name, item in pairs(items) do
+			item.TextColor3 = name == selected and Library.Theme.AccentColor or Library.Theme.FontColor
+		end
+	end
+	bindFn(list, paint)
+	local function refresh()
+		for _, item in pairs(items) do item:Destroy() end
+		items = {}
+		local names, err = self:ListConfigs()
+		if not names then
+			status.Text = err
+			return
+		end
+		if selected and not table.find(names, selected) then selected = nil end
+		for n, name in ipairs(names) do
+			local item = textButton({
+				Text = name, TextXAlignment = LEFT, BackgroundTransparency = 1,
+				Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, (n - 1) * 18),
+			}, list)
+			pad(item, 6, 0)
+			items[name] = item
+			item.MouseButton1Click:Connect(function()
+				selected, nameBox.Text = name, name
+				paint()
+			end)
+		end
+		list.CanvasSize = UDim2.fromOffset(0, #names * 18)
+		paint()
+	end
+
+	local function button(text, x, y, width, action)
+		local btn, stroke = box(inner, {
+			Text = text, Position = UDim2.new(x, x == 0 and 6 or 2, 0, y), Size = UDim2.new(width, width == 1 and -12 or -8, 0, 20),
+		}, nil, nil, "TextButton")
+		hoverOutline(btn, stroke)
+		btn.MouseButton1Click:Connect(function() action(btn) end)
+	end
+	local function report(ok, good, err)
+		status.Text = ok and good or ("Failed: " .. tostring(err or "invalid config"))
+	end
+
+	button("Load", 0, 148, 0.5, function()
+		if not selected then status.Text = "Select a config first" return end
+		local ok, err = self:LoadConfig(selected)
+		report(ok, "Loaded " .. selected, err)
+		if ok then self:Notify("Loaded config " .. selected, 3) end
+	end)
+	button("Create", 0.5, 148, 0.5, function()
+		local name = nameBox.Text:gsub("^%s+", ""):gsub("%s+$", ""):gsub("[^%w_%-]", "_")
+		if name == "" then status.Text = "Type a name first" return end
+		local names = self:ListConfigs()
+		if names and table.find(names, name) then status.Text = name .. " already exists" return end
+		local ok, err = self:SaveConfig(name)
+		if ok then selected, nameBox.Text = name, name end
+		refresh()
+		report(ok, "Created " .. name, err)
+	end)
+	button("Save", 0, 172, 0.5, function()
+		if not selected then status.Text = "Select a config first" return end
+		local ok, err = self:SaveConfig(selected)
+		report(ok, "Saved " .. selected, err)
+	end)
+	local armed = nil
+	button("Delete", 0.5, 172, 0.5, function(btn)
+		if not selected then status.Text = "Select a config first" return end
+		if armed ~= selected then
+			local target = selected
+			armed, btn.Text = target, "Sure?"
+			task.delay(1.5, function()
+				if armed == target then armed, btn.Text = nil, "Delete" end
+			end)
+			return
+		end
+		armed, btn.Text = nil, "Delete"
+		local name = selected
+		local ok, err = self:DeleteConfig(name)
+		if ok then selected, nameBox.Text = nil, "" end
+		refresh()
+		report(ok, "Deleted " .. name, err)
+	end)
+	button("Refresh list", 0, 196, 1, function()
+		refresh()
+		status.Text = "List refreshed"
+	end)
+	refresh()
 end
 
 Library.Util = { roundTo = roundTo, colorToHex = colorToHex, hexToColor = hexToColor, keyName = keyName }
