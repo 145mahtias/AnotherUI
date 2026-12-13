@@ -19,16 +19,15 @@ local LEFT, CENTER = Enum.TextXAlignment.Left, Enum.TextXAlignment.Center
 local Library = {
 	Toggles = {},
 	Options = {},
-	-- Defaults are LinoriaLib's from my memory, not checked against a copy of it.
-	Theme = { -- the "Specter" preset
+	-- LinoriaLib's default palette.
+	Theme = {
 		FontColor = Color3.fromRGB(255, 255, 255),
 		TitleColor = Color3.fromRGB(255, 255, 255),
 		KeybindColor = Color3.fromRGB(255, 255, 255),
-		MainColor = Color3.fromRGB(24, 24, 26),
-		BackgroundColor = Color3.fromRGB(18, 18, 20),
-		AccentColor = Color3.fromRGB(124, 96, 232),
-		AccentColor2 = Color3.fromRGB(214, 40, 112), -- second colour of the window outline gradient
-		OutlineColor = Color3.fromRGB(48, 46, 54),
+		MainColor = Color3.fromRGB(28, 28, 28),
+		BackgroundColor = Color3.fromRGB(20, 20, 20),
+		AccentColor = Color3.fromRGB(0, 85, 255),
+		OutlineColor = Color3.fromRGB(50, 50, 50),
 		RiskColor = Color3.fromRGB(255, 50, 50), -- Danger toggles
 		WarningColor = Color3.fromRGB(255, 205, 50), -- Warning toggles
 		Black = Color3.fromRGB(0, 0, 0),
@@ -45,9 +44,11 @@ local Library = {
 	-- Animation durations in seconds.
 	Anim = { Slider = 0.12, Dropdown = 0.16, Notify = 0.35, Keybind = 0.18, Toggle = 0.25 },
 	-- Change at runtime with :SetGlow. Size: width in pixels. Transparency: of the innermost ring.
-	Glow = { Enabled = true, Size = 6, Transparency = 0.75 }, -- its colour is Theme.GlowColor
+	Glow = { Enabled = false, Size = 6, Transparency = 0.75 }, -- its colour is Theme.GlowColor
 	-- ProggyClean is a pixel font. 12 is estimated from a screenshot to map it 1:1; change with :SetTextSize.
 	TextSize = 12,
+	TitleSizeBonus = 3, -- titles are drawn this many pixels larger than TextSize
+	UsePixelFont = true, -- false: LinoriaLib's own font (Enum.Font.Code)
 	TextOutline = true, -- change with :SetTextOutline
 	Scale = 1, -- change with :SetScale
 	ForceLandscape = true, -- a window requested taller than wide uses WindowSize instead
@@ -61,14 +62,14 @@ local Library = {
 	AutoIntro = true,
 	Intro = { Structure = 0.45, Row = 0.25, Stagger = 0.035 },
 	LoadedMessage = "Loaded successfully",
-	-- Speeds: sweeps of the accent lines per second, and degrees per second for the rotating outlines.
-	Effects = { Animated = true, SweepSpeed = 0.35, SpinSpeed = 60 },
+	-- Speed: sweeps of the accent lines per second.
+	Effects = { Animated = false, SweepSpeed = 0.35 },
 	-- The window title fades through these, letter by letter (Russian flag order). nil = plain title.
 	TitleColors = { Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 57, 166), Color3.fromRGB(213, 43, 30) },
 	SliderShowMax = true, -- sliders read "value/max"
 	StateTags = true, -- shows [Warning] / [Danger] after a toggle name; Normal never shows a tag
 	-- Dim: darkens the game behind the menu (0 = none, 1 = black). Tint: accent fade inside the window.
-	Backdrop = { Dim = true, Strength = 0.4, Tint = false },
+	Backdrop = { Dim = false, Strength = 0.4, Tint = false },
 	AutoInterfaceSettings = true, -- adds the "Interface" groupbox to a tab named "Settings"
 	FontLoaded = false,
 	ConfigFolder = "LinoriaRbx",
@@ -128,9 +129,9 @@ end
 -- Re-applies `apply` whenever the theme changes; entries of destroyed instances are pruned.
 -- These follow AccentColor until they are set, through Theme's __index.
 local FOLLOWS_ACCENT = {
-	ToggleColor = true, SliderColor = true, LineColor = true, BorderColor = true,
+	ToggleColor = true, SliderColor = true, LineColor = true,
 	TabColor = true, KeybindColor = true, NotifyColor = true, GlowColor = true,
-	TitleColor = true, AccentColor2 = true,
+	TitleColor = true,
 }
 setmetatable(Library.Theme, {
 	__index = function(theme, key)
@@ -143,8 +144,8 @@ setmetatable(Library.Theme, {
 local COLOR_ROWS = {
 	{ "FontColor", "Text" }, { "MainColor", "Window" }, { "BackgroundColor", "Inner background" },
 	{ "OutlineColor", "Outlines" }, { "Black", "Window edge" }, { "AccentColor", "Accent" },
-	{ "LineColor", "Top bars" }, { "BorderColor", "Moving outline" }, { "GlowColor", "Glow" },
-	{ "TabColor", "Tab line" }, { "TitleColor", "Titles" }, { "AccentColor2", "Outline gradient" }, { "ToggleColor", "Toggles" }, { "SliderColor", "Sliders" },
+	{ "LineColor", "Top bars" }, { "GlowColor", "Glow" },
+	{ "TabColor", "Config tabs" }, { "TitleColor", "Titles" }, { "ToggleColor", "Toggles" }, { "SliderColor", "Sliders" },
 	{ "KeybindColor", "Keybind list" }, { "NotifyColor", "Notifications" },
 	{ "WarningColor", "Warning text" }, { "RiskColor", "Danger text" },
 }
@@ -172,12 +173,6 @@ local function applyFont(props)
 	props.TextStrokeTransparency = Library.TextOutline and 0 or 1
 end
 
-local function plain(parent, props)
-	props.BackgroundTransparency = 1
-	props.BorderSizePixel = 0
-	return new("Frame", props, parent)
-end
-
 local function label(props, parent)
 	props.BackgroundTransparency = 1
 	applyFont(props)
@@ -198,6 +193,12 @@ local function textButton(props, parent)
 end
 
 -- Themed frame (or TextButton/ScrollingFrame) with a 1px outline. static = true skips theme binding.
+local function plain(parent, props)
+	props.BackgroundTransparency = 1
+	props.BorderSizePixel = 0
+	return new("Frame", props, parent)
+end
+
 local function box(parent, props, bg, outline, class, static)
 	class = class or "Frame"
 	props.BorderSizePixel = 0
@@ -216,6 +217,20 @@ local function box(parent, props, bg, outline, class, static)
 	return f, s
 end
 
+-- Second 1px border just inside an element (LinoriaLib's black edge + outline look).
+local function rim(parent, key)
+	local f = plain(parent, { Name = "Rim", Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), ZIndex = 2 })
+	local s = new("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter }, f)
+	if key then themed(s, "Color", key) end
+	return s
+end
+
+local function control(parent, props, class)
+	local f, s = box(parent, props, "MainColor", "Black", class)
+	rim(f, "OutlineColor")
+	return f, s
+end
+
 local function gray(v) return Color3.fromRGB(v, v, v) end
 
 -- Soft top-to-bottom shading. Gradients multiply the object's colour, so themes keep working.
@@ -224,38 +239,25 @@ local function shade(inst, bottom)
 end
 
 -- A highlight that sweeps along a line ("sweep") or rotates around an outline ("spin").
-local function shimmer(parent, mode)
+local function shimmer(parent)
 	local gradient = new("UIGradient", {
-		Rotation = mode == "spin" and 45 or 0,
+		Enabled = Library.Effects.Animated,
 		Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, gray(110)), ColorSequenceKeypoint.new(0.5, gray(255)),
 			ColorSequenceKeypoint.new(1, gray(110)),
 		}),
 	}, parent)
-	table.insert(Library._gradients, { inst = gradient, mode = mode })
-end
-
--- Turns a UIStroke into a two-colour outline (BorderColor to AccentColor2).
-local function gradientStroke(stroke)
-	bindFn(stroke, function() stroke.Color = Color3.new(1, 1, 1) end) -- the gradient supplies the colour
-	local gradient = new("UIGradient", { Rotation = 45 }, stroke)
-	bindFn(gradient, function()
-		gradient.Color = ColorSequence.new(Library.Theme.BorderColor, Library.Theme.AccentColor2)
-	end)
-	table.insert(Library._gradients, { inst = gradient, mode = "spin" })
+	table.insert(Library._gradients, { inst = gradient })
 end
 
 function Library:_stepEffects(dt)
 	local fx = self.Effects
 	if not (fx.Animated and self.Visible) then return end
 	self._phase = ((self._phase or 0) + dt * fx.SweepSpeed) % 1
-	self._angle = ((self._angle or 45) + dt * fx.SpinSpeed) % 360
 	for n = #self._gradients, 1, -1 do
 		local g = self._gradients[n]
 		if not g.inst.Parent then
 			table.remove(self._gradients, n)
-		elseif g.mode == "spin" then
-			g.inst.Rotation = self._angle
 		else
 			g.inst.Offset = Vector2.new(self._phase * 2 - 1, 0)
 		end
@@ -264,16 +266,16 @@ end
 
 function Library:SetAnimatedAccents(enabled)
 	self.Effects.Animated = enabled == true
-	if self.Effects.Animated then return end
 	for _, g in ipairs(self._gradients) do
-		if g.mode == "spin" then g.inst.Rotation = 45 else g.inst.Offset = Vector2.new(0, 0) end
+		g.inst.Enabled = self.Effects.Animated
+		g.inst.Offset = Vector2.new(0, 0)
 	end
 end
 
 local function accentLine(parent)
-	local l = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), ZIndex = 2 }, parent)
+	local l = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 2), ZIndex = 2 }, parent)
 	themed(l, "BackgroundColor3", "LineColor")
-	shimmer(l, "sweep")
+	shimmer(l)
 	return l
 end
 
@@ -354,7 +356,8 @@ end
 
 function Library:SetTextSize(size)
 	self.TextSize = math.clamp(math.floor(size), 8, 24)
-	eachText(function(inst) inst.TextSize = self.TextSize end)
+	eachText(function(inst) inst.TextSize = self.TextSize + (inst:GetAttribute("SizeBonus") or 0) end)
+	if self._updateWatermark then self:_updateWatermark() end
 end
 
 function Library:SetTextOutline(enabled)
@@ -400,7 +403,7 @@ end
 
 local function hoverOutline(btn, stroke)
 	btn.MouseEnter:Connect(function() tween(stroke, 0.15, { Color = Library.Theme.AccentColor }) end)
-	btn.MouseLeave:Connect(function() tween(stroke, 0.25, { Color = Library.Theme.OutlineColor }) end)
+	btn.MouseLeave:Connect(function() tween(stroke, 0.25, { Color = Library.Theme.Black }) end)
 end
 
 local function attachTooltip(inst, text)
@@ -532,6 +535,8 @@ local function addColorPicker(self, idx, cfg)
 	local obj = newObj("ColorPicker", cfg)
 	obj.Hue, obj.Sat, obj.Vib = (cfg.Default or Color3.new(1, 1, 1)):ToHSV()
 	obj.Value = Color3.fromHSV(obj.Hue, obj.Sat, obj.Vib)
+	obj.HasAlpha = type(cfg.Transparency) == "number"
+	obj.Transparency = obj.HasAlpha and math.clamp(cfg.Transparency, 0, 1) or 0
 
 	local swatch = new("TextButton", {
 		Text = "", AutoButtonColor = false, BorderSizePixel = 0, Size = UDim2.fromOffset(26, 12),
@@ -541,13 +546,40 @@ local function addColorPicker(self, idx, cfg)
 	themed(st, "Color", "OutlineColor")
 	attachTooltip(swatch, cfg.Tooltip)
 
+	local tintLayer = nil
+	if obj.HasAlpha then
+		swatch.BackgroundColor3 = gray(200)
+		for x = 0, 25, 4 do
+			for y = 0, 11, 4 do
+				if (x + y) % 8 == 0 then
+					new("Frame", { BorderSizePixel = 0, BackgroundColor3 = gray(90), Position = UDim2.fromOffset(x, y),
+						Size = UDim2.fromOffset(math.min(4, 26 - x), 4) }, swatch)
+				end
+			end
+		end
+		tintLayer = new("Frame", { BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ZIndex = 2,
+			BackgroundColor3 = obj.Value, BackgroundTransparency = obj.Transparency }, swatch)
+	end
+	local function paintSwatch()
+		if tintLayer then
+			tintLayer.BackgroundColor3, tintLayer.BackgroundTransparency = obj.Value, obj.Transparency
+		else
+			swatch.BackgroundColor3 = obj.Value
+		end
+	end
+
 	local refreshPopup = nil
 	local function apply(h, s, v, silent)
 		obj.Hue, obj.Sat, obj.Vib = h, s, v
 		obj.Value = Color3.fromHSV(h, s, v)
-		swatch.BackgroundColor3 = obj.Value
+		paintSwatch()
 		if refreshPopup then refreshPopup() end
-		if not silent then emit(obj, obj.Value) end
+		if not silent then emit(obj, obj.Value, obj.Transparency) end
+	end
+	function obj:SetTransparency(t, silent)
+		if not self.HasAlpha or type(t) ~= "number" or t ~= t then return end
+		self.Transparency = math.clamp(t, 0, 1)
+		apply(self.Hue, self.Sat, self.Vib, silent)
 	end
 	function obj:SetValueRGB(c, silent)
 		local h, s, v = c:ToHSV()
@@ -557,7 +589,7 @@ local function addColorPicker(self, idx, cfg)
 
 	swatch.MouseButton1Click:Connect(function()
 		Library:_closePopup()
-		local W, H = 184, 200
+		local W, H = 184, obj.HasAlpha and 216 or 200
 		local pos, vp = swatch.AbsolutePosition, Library._overlay.AbsoluteSize
 		local blocker = new("TextButton", {
 			Text = "", BackgroundTransparency = 1, BorderSizePixel = 0,
@@ -589,13 +621,34 @@ local function addColorPicker(self, idx, cfg)
 		new("UIStroke", { Color = Color3.new(0, 0, 0), ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, hueCursor)
 
 		local hexBox = new("TextBox", {
-			Position = UDim2.fromOffset(8, 178), Size = UDim2.fromOffset(168, 16), ClearTextOnFocus = false,
+			Position = UDim2.fromOffset(8, H - 22), Size = UDim2.fromOffset(168, 16), ClearTextOnFocus = false,
 			BorderSizePixel = 0, TextColor3 = Library.Theme.FontColor, BackgroundColor3 = Library.Theme.BackgroundColor, Text = "",
 		}, panel)
 		applyFont(hexBox)
 		new("UIStroke", { Color = Library.Theme.OutlineColor, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, hexBox)
 
+		local alphaBar, alphaCursor
+		if obj.HasAlpha then -- left is opaque, right is invisible
+			alphaBar = new("Frame", { Position = UDim2.fromOffset(8, 178), Size = UDim2.fromOffset(168, 10), BorderSizePixel = 0 }, panel)
+			new("UIGradient", { Transparency = NumberSequence.new(0, 1) }, alphaBar)
+			new("UIStroke", { Color = Library.Theme.OutlineColor, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, alphaBar)
+			alphaCursor = new("Frame", { Size = UDim2.fromOffset(2, 14), BorderSizePixel = 0, BackgroundColor3 = Color3.new(1, 1, 1) }, panel)
+			new("UIStroke", { Color = Color3.new(0, 0, 0), ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, alphaCursor)
+			alphaBar.InputBegan:Connect(function(i)
+				if not isPress(i) then return end
+				local function move(m)
+					obj:SetTransparency((m.Position.X - alphaBar.AbsolutePosition.X) / alphaBar.AbsoluteSize.X)
+				end
+				Library._dragFn = move
+				move(i)
+			end)
+		end
+
 		refreshPopup = function()
+			if alphaBar then
+				alphaBar.BackgroundColor3 = obj.Value
+				alphaCursor.Position = UDim2.fromOffset(7 + obj.Transparency * 168, 176)
+			end
 			sv.BackgroundColor3 = Color3.fromHSV(obj.Hue, 1, 1)
 			svCursor.Position = UDim2.new(obj.Sat, -3, 1 - obj.Vib, -3)
 			hueCursor.Position = UDim2.new(0, -2, obj.Hue, -1)
@@ -759,10 +812,20 @@ end
 
 function Groupbox:AddBlank(height) self:_row(height or 6) end
 
-function Groupbox:AddDivider()
-	local row = self:_row(7)
-	local line = new("Frame", { BorderSizePixel = 0, Position = UDim2.fromOffset(0, 3), Size = UDim2.new(1, 0, 0, 1) }, row)
+-- With text: a line on both sides of a centred caption.
+function Groupbox:AddDivider(text)
+	local row = self:_row(text and 14 or 7)
+	local line = new("Frame", { BorderSizePixel = 0, Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.new(1, 0, 0, 1) }, row)
 	themed(line, "BackgroundColor3", "OutlineColor")
+	if not text then return end
+	local caption = label({
+		Text = text, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.new(0, 0, 1, 0), AutomaticSize = AX, TextXAlignment = CENTER, ZIndex = 2,
+	}, row)
+	caption.BackgroundTransparency = 0 -- hides the line behind the words
+	caption.BorderSizePixel = 0
+	themed(caption, "BackgroundColor3", "BackgroundColor")
+	pad(caption, 6, 6)
 end
 
 function Groupbox:AddLabel(text, wrap)
@@ -788,7 +851,7 @@ function Groupbox:AddButton(textOrCfg, func)
 		for _, b in ipairs(buttons) do b.Size = UDim2.new(1 / n, -math.ceil(4 * (n - 1) / n), 1, 0) end
 	end
 	local function add(cfg)
-		local btn, stroke = box(row, { Text = cfg.Text or "Button", LayoutOrder = #buttons + 1, Size = UDim2.new(1, 0, 1, 0) }, nil, nil, "TextButton")
+		local btn, stroke = control(row, { Text = cfg.Text or "Button", LayoutOrder = #buttons + 1, Size = UDim2.new(1, 0, 1, 0) }, "TextButton")
 		table.insert(buttons, btn)
 		relayout()
 		hoverOutline(btn, stroke)
@@ -828,7 +891,8 @@ function Groupbox:AddToggle(idx, cfg)
 	obj.Row, obj.Value = row, false
 
 	local btn = textButton({ Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, row)
-	local cell, stroke = box(btn, { Size = UDim2.fromOffset(13, 13) }, "MainColor", "OutlineColor")
+	local cell, stroke = box(btn, { Position = UDim2.fromOffset(1, 0), Size = UDim2.fromOffset(13, 13) }, "MainColor", "Black")
+	local cellRim = rim(cell)
 	local name = cfg.Text or idx
 	local state = STATE_COLORS[cfg.State] and cfg.State or (cfg.Risky and "Danger" or "Normal")
 	-- TextColor3 is passed so label() does not also bind it to FontColor
@@ -848,8 +912,12 @@ function Groupbox:AddToggle(idx, cfg)
 		paintState()
 		return true
 	end
-	bindFn(cell, function() cell.BackgroundColor3 = obj.Value and Library.Theme.ToggleColor or Library.Theme.MainColor end)
-	shade(cell, 170)
+	local function paintCell(animate)
+		local fill = obj.Value and Library.Theme.ToggleColor or Library.Theme.MainColor
+		cellRim.Color = obj.Value and fill:Lerp(Color3.new(0, 0, 0), 0.35) or Library.Theme.OutlineColor
+		if animate then tween(cell, 0.15, { BackgroundColor3 = fill }) else cell.BackgroundColor3 = fill end
+	end
+	bindFn(cell, function() paintCell(false) end)
 	hoverOutline(btn, stroke)
 	attachTooltip(btn, cfg.Tooltip)
 
@@ -857,11 +925,11 @@ function Groupbox:AddToggle(idx, cfg)
 		v = v == true
 		if v == self.Value then return end
 		self.Value = v
-		tween(cell, 0.15, { BackgroundColor3 = v and Library.Theme.ToggleColor or Library.Theme.MainColor })
+		paintCell(true)
 		if not silent then emit(self, v) end
 	end
 	obj.Value = cfg.Default == true
-	cell.BackgroundColor3 = obj.Value and Library.Theme.ToggleColor or Library.Theme.MainColor
+	paintCell(false)
 	btn.MouseButton1Click:Connect(function() obj:SetValue(not obj.Value) end)
 
 	Library.Toggles[idx] = obj
@@ -876,10 +944,9 @@ function Groupbox:AddSlider(idx, cfg)
 	local compact = cfg.Compact == true
 	local row = self:_row(compact and 14 or 31)
 	if not compact then label({ Text = text, Size = UDim2.new(1, 0, 0, 14) }, row) end
-	local bar = box(row, { Position = UDim2.fromOffset(0, compact and 0 or 17), Size = UDim2.new(1, 0, 0, 14), ClipsDescendants = true }, "MainColor", "OutlineColor")
+	local bar = control(row, { Position = UDim2.fromOffset(0, compact and 0 or 17), Size = UDim2.new(1, 0, 0, 14), ClipsDescendants = true })
 	local fill = new("Frame", { BorderSizePixel = 0, Size = UDim2.fromScale(0, 1) }, bar)
 	themed(fill, "BackgroundColor3", "SliderColor")
-	shade(fill, 140)
 	local shown = label({ Size = UDim2.fromScale(1, 1), TextXAlignment = CENTER, ZIndex = 2 }, bar)
 	attachTooltip(bar, cfg.Tooltip)
 
@@ -936,7 +1003,7 @@ function Groupbox:AddDropdown(idx, cfg)
 	local hasText = cfg.Text ~= nil
 	local row = self:_row((hasText and 17 or 0) + 20)
 	if hasText then label({ Text = cfg.Text, Size = UDim2.new(1, 0, 0, 14) }, row) end
-	local btn, stroke = box(row, { Position = UDim2.fromOffset(0, hasText and 17 or 0), Size = UDim2.new(1, 0, 0, 20), Text = "" }, nil, nil, "TextButton")
+	local btn, stroke = control(row, { Position = UDim2.fromOffset(0, hasText and 17 or 0), Size = UDim2.new(1, 0, 0, 20), Text = "" }, "TextButton")
 	local shown = label({ Position = UDim2.fromOffset(6, 0), Size = UDim2.new(1, -24, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd }, btn)
 	local arrow = label({ Text = "+", Position = UDim2.new(1, -16, 0, 0), Size = UDim2.fromOffset(14, 20), TextXAlignment = CENTER }, btn)
 	hoverOutline(btn, stroke)
@@ -1056,7 +1123,7 @@ function Groupbox:AddInput(idx, cfg)
 	local hasText = cfg.Text ~= nil
 	local row = self:_row((hasText and 17 or 0) + 20)
 	if hasText then label({ Text = cfg.Text, Size = UDim2.new(1, 0, 0, 14) }, row) end
-	local holder = box(row, { Position = UDim2.fromOffset(0, hasText and 17 or 0), Size = UDim2.new(1, 0, 0, 20), ClipsDescendants = true }, "MainColor", "OutlineColor")
+	local holder = control(row, { Position = UDim2.fromOffset(0, hasText and 17 or 0), Size = UDim2.new(1, 0, 0, 20), ClipsDescendants = true })
 	local tb = new("TextBox", {
 		BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(6, 0), Size = UDim2.new(1, -12, 1, 0),
 		Text = tostring(cfg.Default or ""), PlaceholderText = cfg.Placeholder or "", PlaceholderColor3 = Color3.fromRGB(128, 128, 128),
@@ -1105,24 +1172,20 @@ local function newContent(parent, order)
 end
 
 local function newGroupbox(parent, name, order)
-	local f = box(parent, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, LayoutOrder = order }, "MainColor", "OutlineColor")
+	local f = box(parent, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, LayoutOrder = order }, "BackgroundColor", "OutlineColor")
 	accentLine(f)
-	shade(f, 205)
 	local col = plain(f, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY })
 	listLayout(col, 4)
 	pad(col, 6, 6, 5, 6)
 	local heading = label({ Text = name, Size = UDim2.new(1, 0, 0, 16), LayoutOrder = 0, TextColor3 = Library.Theme.TitleColor }, col)
 	themed(heading, "TextColor3", "TitleColor")
-	local rule = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), LayoutOrder = 1 }, col)
-	themed(rule, "BackgroundColor3", "OutlineColor")
 	local g = setmetatable({ _content = newContent(col, 2), _n = 0, Frame = f }, Groupbox)
 	return g
 end
 
 local function newTabbox(parent, order)
-	local f = box(parent, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, LayoutOrder = order }, "MainColor", "OutlineColor")
+	local f = box(parent, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY, LayoutOrder = order }, "BackgroundColor", "OutlineColor")
 	accentLine(f)
-	shade(f, 205)
 	local strip = plain(f, { Position = UDim2.fromOffset(0, 2), Size = UDim2.new(1, 0, 0, 20) })
 	listLayout(strip, 0, true)
 	local pages = plain(f, { Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AY })
@@ -1140,8 +1203,8 @@ local function newTabbox(parent, order)
 		t.page.Visible = false
 		pad(t.page, 6, 6, 6, 6)
 		t.refresh = function()
-			btn.BackgroundColor3 = active == t and Library.Theme.MainColor or Library.Theme.BackgroundColor
-			btn.TextColor3 = active == t and Library.Theme.TabColor or Library.Theme.FontColor
+			btn.BackgroundColor3 = active == t and Library.Theme.BackgroundColor or Library.Theme.MainColor
+			btn.TextColor3 = Library.Theme.FontColor
 		end
 		bindFn(btn, t.refresh)
 		table.insert(tabs, t)
@@ -1159,6 +1222,39 @@ local function newTabbox(parent, order)
 	return tabbox
 end
 
+local XML_ESCAPES = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&apos;" }
+
+-- RichText with one colour per letter, interpolated across the given stops.
+local function gradientText(text, stops)
+	local letters = {}
+	for letter in string.gmatch(text, utf8.charpattern) do table.insert(letters, letter) end
+	local out = {}
+	for n, letter in ipairs(letters) do
+		local at = (#letters > 1 and (n - 1) / (#letters - 1) or 0) * (#stops - 1)
+		local i = math.min(math.floor(at), #stops - 2)
+		local a, b, t = stops[i + 1], stops[i + 2], at - i
+		out[n] = string.format('<font color="#%02X%02X%02X">%s</font>',
+			math.floor((a.R + (b.R - a.R) * t) * 255 + 0.5),
+			math.floor((a.G + (b.G - a.G) * t) * 255 + 0.5),
+			math.floor((a.B + (b.B - a.B) * t) * 255 + 0.5),
+			XML_ESCAPES[letter] or letter)
+	end
+	return table.concat(out)
+end
+
+local function setTitleText(label, text)
+	local stops = Library.TitleColors
+	label.RichText = stops ~= nil and #stops >= 2
+	label.Text = label.RichText and gradientText(text, stops) or text
+end
+
+local function titleLabel(props, parent)
+	local l = label(props, parent)
+	l:SetAttribute("SizeBonus", Library.TitleSizeBonus)
+	l.TextSize = Library.TextSize + Library.TitleSizeBonus
+	return l
+end
+
 -- Tab / Window ------------------------------------------------------------------------------
 
 local Tab = {}
@@ -1173,10 +1269,10 @@ function Tab:AddLeftGroupbox(name) return newGroupbox(self._left.frame, name, ne
 -- A tab has two columns until something is added to the middle; then all three share the width.
 function Tab:_middleColumn()
 	if not self._middle then
-		self._middle = self._newColumn(UDim2.new(1 / 3, 2, 0, 4), UDim2.new(1 / 3, -4, 1, -8))
-		self._left.frame.Size = UDim2.new(1 / 3, -6, 1, -8)
-		self._right.frame.Position = UDim2.new(2 / 3, 2, 0, 4)
-		self._right.frame.Size = UDim2.new(1 / 3, -6, 1, -8)
+		self._middle = self._newColumn(UDim2.new(1 / 3, 4, 0, 6), UDim2.new(1 / 3, -8, 1, -12))
+		self._left.frame.Size = UDim2.new(1 / 3, -8, 1, -12)
+		self._right.frame.Position = UDim2.new(2 / 3, 2, 0, 6)
+		self._right.frame.Size = UDim2.new(1 / 3, -8, 1, -12)
 	end
 	return self._middle
 end
@@ -1241,18 +1337,17 @@ function Library:BuildInterfaceSettings(tab)
 	})
 end
 
+-- Opens the selected tab's bottom edge into the page below it.
 function Window:_moveIndicator(animate)
 	local btn = self._active and self._active._button
 	if not btn then return end
 	local x = (btn.AbsolutePosition.X - self.Frame.AbsolutePosition.X) / Library.Scale
 	local width = btn.AbsoluteSize.X / Library.Scale
-	for _, part in ipairs({ { self._indicator, 25 }, { self._seam, 46 } }) do
-		local goal = { Position = UDim2.fromOffset(x, part[2]), Size = UDim2.fromOffset(width, 1) }
-		if animate then
-			tween(part[1], 0.2, goal)
-		else
-			part[1].Position, part[1].Size = goal.Position, goal.Size
-		end
+	local goal = { Position = UDim2.fromOffset(x, 55), Size = UDim2.fromOffset(width, 1) }
+	if animate then
+		tween(self._seam, 0.2, goal)
+	else
+		self._seam.Position, self._seam.Size = goal.Position, goal.Size
 	end
 end
 
@@ -1270,9 +1365,8 @@ end
 function Window:AddTab(name)
 	local tab = setmetatable({ _window = self, _tabs = nil }, Tab)
 	local btn = box(self._strip, {
-		Text = name, AutomaticSize = AX, Size = UDim2.fromOffset(0, 21), LayoutOrder = #self._tabs + 1,
+		Text = name, Size = UDim2.new(1, 0, 1, 0), LayoutOrder = #self._tabs + 1,
 	}, "MainColor", "OutlineColor", "TextButton")
-	pad(btn, 14, 14)
 	tab._button = btn
 	for _, prop in ipairs({ "AbsolutePosition", "AbsoluteSize" }) do
 		btn:GetPropertyChangedSignal(prop):Connect(function()
@@ -1281,8 +1375,8 @@ function Window:AddTab(name)
 	end
 	tab._refresh = function()
 		local on = self._active == tab
-		btn.BackgroundColor3 = on and Library.Theme.BackgroundColor or Library.Theme.MainColor
-		btn.TextColor3 = Library.Theme.FontColor -- the line on top marks the selection
+		btn.BackgroundColor3 = on and Library.Theme.MainColor or Library.Theme.BackgroundColor
+		btn.TextColor3 = on and Library.Theme.FontColor or Library.Theme.FontColor:Lerp(Library.Theme.MainColor, 0.5)
 	end
 	bindFn(btn, tab._refresh)
 
@@ -1297,10 +1391,14 @@ function Window:AddTab(name)
 		return { frame = sf, n = 0 }
 	end
 	tab._newColumn = column
-	tab._left = column(UDim2.fromOffset(4, 4), UDim2.new(0.5, -6, 1, -8))
-	tab._right = column(UDim2.new(0.5, 2, 0, 4), UDim2.new(0.5, -6, 1, -8))
+	tab._left = column(UDim2.fromOffset(6, 6), UDim2.new(0.5, -9, 1, -12))
+	tab._right = column(UDim2.new(0.5, 3, 0, 6), UDim2.new(0.5, -9, 1, -12))
 
 	table.insert(self._tabs, tab)
+	local n = #self._tabs
+	for _, t in ipairs(self._tabs) do -- tabs share the whole width
+		t._button.Size = UDim2.new(1 / n, -math.ceil((n - 1) / n), 1, 0)
+	end
 	btn.MouseButton1Click:Connect(function()
 		Library:_closePopup()
 		self:_select(tab)
@@ -1321,6 +1419,7 @@ end
 function Library:_ensureFont()
 	if self._fontTried then return end
 	self._fontTried = true
+	if not self.UsePixelFont then return end
 	local ok, result = pcall(function()
 		if not (isfile and writefile and getcustomasset) then error("isfile/writefile/getcustomasset missing") end
 		local cfg = self.FontConfig
@@ -1380,16 +1479,16 @@ function Library:_init()
 	local kb = box(kbHost, {
 		Name = "Keybinds", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0),
 		Size = UDim2.new(), AutomaticSize = XY, Visible = false, ZIndex = 2,
-	}, "MainColor", "BorderColor")
-	gradientStroke(kb:FindFirstChildOfClass("UIStroke"))
-	shade(kb, 190)
+	}, "MainColor", "OutlineColor")
 	accentLine(kb)
 	addScale(kb)
 	attachGlow(kb)
 	local list = plain(kb, { Size = UDim2.new(), AutomaticSize = XY })
 	listLayout(list, 0)
 	pad(list, 8, 8, 6, 6)
-	label({ Name = "Title", Text = "Keybinds", Size = UDim2.fromOffset(0, 14), AutomaticSize = XY, LayoutOrder = 1 }, list)
+	-- the offset width doubles as the list's minimum width
+	local kbTitle = titleLabel({ Name = "Title", Size = UDim2.fromOffset(170, 16), AutomaticSize = XY, LayoutOrder = 1 }, list)
+	setTitleText(kbTitle, "Keybinds")
 	self._kbFrame, self._kbList = kb, list
 	kb.Visible = self.KeybindListVisible
 
@@ -1451,30 +1550,6 @@ function Library:_syncColorPickers(skip)
 	end
 end
 
-local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
--- Colours not listed in a preset follow its AccentColor.
-Library.Presets = {
-	Specter = {
-		AccentColor = rgb(124, 96, 232), AccentColor2 = rgb(214, 40, 112), FontColor = rgb(255, 255, 255), TitleColor = rgb(255, 255, 255), KeybindColor = rgb(255, 255, 255),
-		MainColor = rgb(24, 24, 26), BackgroundColor = rgb(18, 18, 20), OutlineColor = rgb(48, 46, 54),
-	},
-	Puppyware = {
-		AccentColor = rgb(222, 84, 100), FontColor = rgb(255, 255, 255), TitleColor = rgb(255, 255, 255), KeybindColor = rgb(255, 255, 255),
-		MainColor = rgb(24, 24, 24), BackgroundColor = rgb(18, 18, 18), OutlineColor = rgb(52, 52, 52),
-	},
-}
-
-function Library:ApplyPreset(name)
-	local preset = self.Presets[name]
-	if not preset then return false end
-	self:_closePopup()
-	for key in pairs(FOLLOWS_ACCENT) do rawset(self.Theme, key, nil) end
-	for key, color in pairs(preset) do rawset(self.Theme, key, color) end
-	self:UpdateColors()
-	self:_syncColorPickers()
-	return true
-end
-
 function Library:SetTheme(key, color)
 	if self.Theme[key] == nil or typeof(color) ~= "Color3" then return false end
 	rawset(self.Theme, key, color)
@@ -1496,7 +1571,7 @@ end
 
 local function makeDraggable(frame)
 	frame.InputBegan:Connect(function(i)
-		if not isPress(i) or i.Position.Y - frame.AbsolutePosition.Y > 24 * Library.Scale then return end
+		if not isPress(i) or i.Position.Y - frame.AbsolutePosition.Y > 26 * Library.Scale then return end
 		local off = xy(i) - frame.AbsolutePosition
 		Library:_closePopup()
 		Library._dragFn = function(m)
@@ -1533,32 +1608,6 @@ local function addResizeGrip(frame)
 end
 
 -- cfg: Title, Size (Vector2, default 520x600), Position (UDim2; default centered), TitleAlign ("Center"|"Left")
-local XML_ESCAPES = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&apos;" }
-
--- RichText with one colour per letter, interpolated across the given stops.
-local function gradientText(text, stops)
-	local letters = {}
-	for letter in string.gmatch(text, utf8.charpattern) do table.insert(letters, letter) end
-	local out = {}
-	for n, letter in ipairs(letters) do
-		local at = (#letters > 1 and (n - 1) / (#letters - 1) or 0) * (#stops - 1)
-		local i = math.min(math.floor(at), #stops - 2)
-		local a, b, t = stops[i + 1], stops[i + 2], at - i
-		out[n] = string.format('<font color="#%02X%02X%02X">%s</font>',
-			math.floor((a.R + (b.R - a.R) * t) * 255 + 0.5),
-			math.floor((a.G + (b.G - a.G) * t) * 255 + 0.5),
-			math.floor((a.B + (b.B - a.B) * t) * 255 + 0.5),
-			XML_ESCAPES[letter] or letter)
-	end
-	return table.concat(out)
-end
-
-local function setTitleText(label, text)
-	local stops = Library.TitleColors
-	label.RichText = stops ~= nil and #stops >= 2
-	label.Text = label.RichText and gradientText(text, stops) or text
-end
-
 function Window:SetTitle(text) setTitleText(self._title, tostring(text)) end
 
 function Library:CreateWindow(cfg)
@@ -1572,19 +1621,17 @@ function Library:CreateWindow(cfg)
 	}, "MainColor", "Black")
 	addScale(outer)
 	attachGlow(outer)
-	shade(outer, 180)
-	-- black outer outline (above), then a rotating accent outline just inside it
-	local rim = plain(outer, { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2) })
-	local rimStroke = new("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter }, rim)
-	gradientStroke(rimStroke)
-	local title = label({
+	-- black outer edge (above), accent border just inside it
+	rim(outer, "AccentColor")
+	local title = titleLabel({
 		Text = cfg.Title or "Window", Position = UDim2.fromOffset(8, 3), Size = UDim2.new(1, -16, 0, 20),
-		TextXAlignment = cfg.TitleAlign == "Left" and LEFT or CENTER, TextColor3 = Library.Theme.TitleColor,
+		TextXAlignment = cfg.TitleAlign == "Center" and CENTER or LEFT, TextColor3 = Library.Theme.TitleColor,
 	}, outer)
 	themed(title, "TextColor3", "TitleColor")
 	setTitleText(title, title.Text)
-	-- boxed tabs sit above the body; the strip is drawn over the body's top outline
-	local inner = box(outer, { Position = UDim2.fromOffset(8, 47), Size = UDim2.new(1, -16, 1, -55) }, "BackgroundColor", "OutlineColor")
+	-- section holds the tab strip; the page container sits under the strip
+	box(outer, { Position = UDim2.fromOffset(8, 26), Size = UDim2.new(1, -16, 1, -34), ZIndex = 1 }, "BackgroundColor", "OutlineColor")
+	local inner = box(outer, { Position = UDim2.fromOffset(16, 56), Size = UDim2.new(1, -32, 1, -72), ZIndex = 2 }, "MainColor", "OutlineColor")
 	-- accent colour fading up from the bottom, behind the groupboxes
 	local tint = new("Frame", {
 		Name = "Tint", BorderSizePixel = 0, BackgroundTransparency = 0, ZIndex = 0, Visible = Library.Backdrop.Tint,
@@ -1596,17 +1643,14 @@ function Library:CreateWindow(cfg)
 		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.8) }),
 	}, tint)
 	table.insert(Library._tints, tint)
-	local strip = plain(outer, { Position = UDim2.fromOffset(9, 25), Size = UDim2.new(1, -18, 0, 21), ZIndex = 2 })
-	listLayout(strip, 4, true)
-	local area = plain(inner, { Position = UDim2.fromOffset(0, 2), Size = UDim2.new(1, 0, 1, -2) })
+	local strip = plain(outer, { Position = UDim2.fromOffset(16, 34), Size = UDim2.new(1, -32, 0, 21), ZIndex = 3 })
+	listLayout(strip, 1, true)
+	local area = plain(inner, { Size = UDim2.fromScale(1, 1) })
 
-	-- accent line on top of the selected tab, and a patch that opens its bottom edge into the body
-	local indicator = new("Frame", { BorderSizePixel = 0, Position = UDim2.fromOffset(9, 25), Size = UDim2.fromOffset(0, 1), ZIndex = 3 }, outer)
-	themed(indicator, "BackgroundColor3", "TabColor")
-	local seam = new("Frame", { BorderSizePixel = 0, Position = UDim2.fromOffset(9, 46), Size = UDim2.fromOffset(0, 1), ZIndex = 3 }, outer)
-	themed(seam, "BackgroundColor3", "BackgroundColor")
+	local seam = new("Frame", { BorderSizePixel = 0, Position = UDim2.fromOffset(16, 55), Size = UDim2.fromOffset(0, 1), ZIndex = 4 }, outer)
+	themed(seam, "BackgroundColor3", "MainColor")
 
-	local win = setmetatable({ _indicator = indicator, _seam = seam, Frame = outer, _title = title, _strip = strip, _area = area, _tabs = {} }, Window)
+	local win = setmetatable({ _seam = seam, Frame = outer, _title = title, _strip = strip, _area = area, _tabs = {} }, Window)
 	table.insert(self._windows, win)
 
 	makeDraggable(outer)
@@ -1755,12 +1799,16 @@ end
 
 function Library:_updateWatermark()
 	if not self._wm then return end
+	local function escape(text) return (tostring(text):gsub("[&<>\"']", XML_ESCAPES)) end
+	local name = tostring(self.Watermark.Name or "Menu")
+	local stops = self.TitleColors
+	name = (stops and #stops >= 2) and gradientText(name, stops) or escape(name)
 	self._wmLabel.Text = table.concat({
-		tostring(self.Watermark.Name or "Menu"),
-		self._gameName or "...",
+		string.format('<font size="%d">%s</font>', self.TextSize + self.TitleSizeBonus, name),
+		escape(self._gameName or "..."),
 		(self._fps and tostring(self._fps) or "--") .. " fps",
 		(self._ping and tostring(self._ping) or "--") .. " ms",
-	}, self.Watermark.Separator)
+	}, escape(self.Watermark.Separator))
 end
 
 local function readPing()
@@ -1779,9 +1827,9 @@ function Library:_ensureWatermark()
 	local f = box(self._gui, {
 		Name = "Watermark", AnchorPoint = Vector2.new(0.5, 0), Position = self.Watermark.Position,
 		Size = UDim2.new(), AutomaticSize = XY, ZIndex = 20,
-	}, "MainColor", "BorderColor")
-	gradientStroke(f:FindFirstChildOfClass("UIStroke"))
-	self._wmLabel = label({ Size = UDim2.new(), AutomaticSize = XY, TextColor3 = self.Theme.TitleColor }, f)
+	}, "MainColor", "AccentColor")
+	shade(f, 190)
+	self._wmLabel = label({ RichText = true, Size = UDim2.new(), AutomaticSize = XY, TextColor3 = self.Theme.TitleColor }, f)
 	themed(self._wmLabel, "TextColor3", "TitleColor")
 	pad(self._wmLabel, 8, 8, 5, 4)
 	self._wm = f
@@ -1907,7 +1955,7 @@ function Library:GetConfig()
 				out.Options[idx] = o.Value or ""
 			end
 		elseif k == "ColorPicker" then
-			out.Options[idx] = colorToHex(o.Value)
+			out.Options[idx] = o.HasAlpha and { colorToHex(o.Value), o.Transparency } or colorToHex(o.Value)
 		elseif k == "KeyPicker" then
 			out.Options[idx] = { Key = o.Value, Mode = o.Mode }
 		end
@@ -1957,7 +2005,12 @@ function Library:ApplyConfig(data)
 				elseif k == "Dropdown" and ((o.Multi and type(v) == "table") or (not o.Multi and type(v) == "string")) then
 					o:SetValue(v)
 				elseif k == "ColorPicker" then
-					local c = hexToColor(v)
+					local hex = v
+					if type(v) == "table" then
+						hex = v[1]
+						o:SetTransparency(v[2])
+					end
+					local c = hexToColor(hex)
 					if c then o:SetValueRGB(c) end
 				elseif k == "KeyPicker" and type(v) == "table" and type(v.Key) == "string" and type(v.Mode) == "string" then
 					o:SetValue({ v.Key, v.Mode })
@@ -2025,10 +2078,7 @@ function Library:_buildConfigPanel(anchor, anchorSize)
 	self._configPanel = panel
 	addScale(panel)
 	attachGlow(panel)
-	shade(panel, 180)
-	local panelRim = plain(panel, { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2) })
-	local panelStroke = new("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter }, panelRim)
-	gradientStroke(panelStroke)
+	rim(panel, "AccentColor")
 	local inner = box(panel, { Position = UDim2.fromOffset(8, 24), Size = UDim2.new(1, -16, 1, -32) }, "BackgroundColor", "OutlineColor")
 	makeDraggable(panel)
 
@@ -2060,7 +2110,7 @@ function Library:_buildConfigPanel(anchor, anchorSize)
 	end)
 
 	local scroll = new("ScrollingFrame", {
-		BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -62),
+		BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -38),
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = AY, ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 3,
 	}, colors)
 	local content = newContent(scroll, 0)
@@ -2075,17 +2125,10 @@ function Library:_buildConfigPanel(anchor, anchorSize)
 			Callback = function(c) self:SetTheme(key, c) end,
 		})
 	end
-	local reset, resetStroke = box(colors, {
-		Text = "Reset colors", Position = UDim2.new(0, 6, 1, -50), Size = UDim2.new(1, -12, 0, 20),
-	}, nil, nil, "TextButton")
+	local reset, resetStroke = control(colors, {
+		Text = "Reset colors", Position = UDim2.new(0, 6, 1, -26), Size = UDim2.new(1, -12, 0, 20),
+	}, "TextButton")
 	hoverOutline(reset, resetStroke)
-	for n, preset in ipairs({ "Specter", "Puppyware" }) do
-		local choose, chooseStroke = box(colors, {
-			Text = preset, Position = UDim2.new((n - 1) * 0.5, n == 1 and 6 or 2, 1, -26), Size = UDim2.new(0.5, -8, 0, 20),
-		}, nil, nil, "TextButton")
-		hoverOutline(choose, chooseStroke)
-		choose.MouseButton1Click:Connect(function() self:ApplyPreset(preset) end)
-	end
 	reset.MouseButton1Click:Connect(function()
 		self:_closePopup()
 		for _, row in ipairs(COLOR_ROWS) do rawset(self.Theme, row[1], defaults[row[1]]) end
@@ -2143,9 +2186,9 @@ function Library:_buildConfigPanel(anchor, anchorSize)
 	end
 
 	local function button(text, x, y, width, action)
-		local btn, stroke = box(inner, {
+		local btn, stroke = control(inner, {
 			Text = text, Position = UDim2.new(x, x == 0 and 6 or 2, 0, y), Size = UDim2.new(width, width == 1 and -12 or -8, 0, 20),
-		}, nil, nil, "TextButton")
+		}, "TextButton")
 		hoverOutline(btn, stroke)
 		btn.MouseButton1Click:Connect(function() action(btn) end)
 	end
