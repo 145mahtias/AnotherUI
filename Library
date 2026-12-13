@@ -40,9 +40,9 @@ local Library = {
 		ByteSize = 41208,
 	},
 	-- Animation durations in seconds.
-	Anim = { Slider = 0.12, Dropdown = 0.16, Notify = 0.35, Keybind = 0.18 },
+	Anim = { Slider = 0.12, Dropdown = 0.16, Notify = 0.35, Keybind = 0.18, Toggle = 0.25 },
 	-- Change at runtime with :SetGlow. Size: width in pixels. Transparency: of the innermost ring.
-	Glow = { Enabled = true, Size = 10, Transparency = 0.55, UseAccent = true, Color = Color3.fromRGB(0, 85, 255) },
+	Glow = { Enabled = true, Size = 10, Transparency = 0.55 }, -- its colour is Theme.GlowColor
 	-- ProggyClean is a pixel font. 12 is estimated from a screenshot to map it 1:1; change with :SetTextSize.
 	TextSize = 12,
 	TextOutline = true, -- change with :SetTextOutline
@@ -118,6 +118,28 @@ local function new(class, props, parent)
 end
 
 -- Re-applies `apply` whenever the theme changes; entries of destroyed instances are pruned.
+-- These follow AccentColor until they are set, through Theme's __index.
+local FOLLOWS_ACCENT = {
+	ToggleColor = true, SliderColor = true, LineColor = true, BorderColor = true,
+	TabColor = true, KeybindColor = true, NotifyColor = true, GlowColor = true,
+}
+setmetatable(Library.Theme, {
+	__index = function(theme, key)
+		if FOLLOWS_ACCENT[key] then return rawget(theme, "AccentColor") end
+		return nil
+	end,
+})
+
+-- { theme key, name shown in the Colors view }
+local COLOR_ROWS = {
+	{ "FontColor", "Text" }, { "MainColor", "Window" }, { "BackgroundColor", "Inner background" },
+	{ "OutlineColor", "Outlines" }, { "Black", "Window edge" }, { "AccentColor", "Accent" },
+	{ "LineColor", "Top bars" }, { "BorderColor", "Moving outline" }, { "GlowColor", "Glow" },
+	{ "TabColor", "Selected tab" }, { "ToggleColor", "Toggles" }, { "SliderColor", "Sliders" },
+	{ "KeybindColor", "Keybind list" }, { "NotifyColor", "Notifications" },
+	{ "WarningColor", "Warning text" }, { "RiskColor", "Danger text" },
+}
+
 local function bindFn(inst, apply)
 	table.insert(Library._binds, { inst = inst, apply = apply })
 	apply()
@@ -231,7 +253,7 @@ end
 
 local function accentLine(parent)
 	local l = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 2), ZIndex = 2 }, parent)
-	themed(l, "BackgroundColor3", "AccentColor")
+	themed(l, "BackgroundColor3", "LineColor")
 	shimmer(l, "sweep")
 	return l
 end
@@ -240,7 +262,7 @@ end
 -- The target's parent must be a plain frame without a layout.
 local function paintGlow(glow)
 	local cfg = Library.Glow
-	local color = cfg.UseAccent and Library.Theme.AccentColor or cfg.Color
+	local color = Library.Theme.GlowColor
 	for i = #glow.rings, cfg.Size + 1, -1 do
 		glow.rings[i].frame:Destroy()
 		glow.rings[i] = nil
@@ -296,7 +318,7 @@ function Library:_refreshGlows()
 	end
 end
 
--- changes: any of Enabled, Size, Transparency, UseAccent, Color
+-- changes: any of Enabled, Size, Transparency
 function Library:SetGlow(changes)
 	for k, v in pairs(changes) do self.Glow[k] = v end
 	self.Glow.Size = math.clamp(math.floor(self.Glow.Size), 1, 40)
@@ -450,7 +472,7 @@ function Library:_refreshKeybinds()
 			})
 			local text = label({
 				Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(-12, 2), TextTransparency = 1,
-				TextColor3 = self.Theme.AccentColor,
+				TextColor3 = self.Theme.KeybindColor,
 			}, frame)
 			text.TextStrokeTransparency = 1 -- TextTransparency does not fade the outline
 			e = { frame = frame, text = text, shown = false }
@@ -460,7 +482,7 @@ function Library:_refreshKeybinds()
 			end)
 		end
 		if e then
-			e.text.TextColor3 = self.Theme.AccentColor
+			e.text.TextColor3 = self.Theme.KeybindColor
 			if show then
 				e.text.Text = string.format("[%s] %s (%s)", kp.Value, kp.Text, kp.Mode)
 				e.shown = true
@@ -610,6 +632,7 @@ local function addKeyPicker(self, idx, cfg)
 	local btn = textButton({
 		Text = "", BackgroundTransparency = 1, AutomaticSize = AX, Size = UDim2.fromOffset(0, 14), LayoutOrder = order,
 	}, holder)
+	themed(btn, "TextColor3", "FontColor")
 	attachTooltip(btn, cfg.Tooltip)
 	local function render() btn.Text = "[" .. obj.Value .. "]" end
 	render()
@@ -806,7 +829,7 @@ function Groupbox:AddToggle(idx, cfg)
 		paintState()
 		return true
 	end
-	bindFn(cell, function() cell.BackgroundColor3 = obj.Value and Library.Theme.AccentColor or Library.Theme.MainColor end)
+	bindFn(cell, function() cell.BackgroundColor3 = obj.Value and Library.Theme.ToggleColor or Library.Theme.MainColor end)
 	shade(cell, 170)
 	hoverOutline(btn, stroke)
 	attachTooltip(btn, cfg.Tooltip)
@@ -815,11 +838,11 @@ function Groupbox:AddToggle(idx, cfg)
 		v = v == true
 		if v == self.Value then return end
 		self.Value = v
-		tween(cell, 0.15, { BackgroundColor3 = v and Library.Theme.AccentColor or Library.Theme.MainColor })
+		tween(cell, 0.15, { BackgroundColor3 = v and Library.Theme.ToggleColor or Library.Theme.MainColor })
 		if not silent then emit(self, v) end
 	end
 	obj.Value = cfg.Default == true
-	cell.BackgroundColor3 = obj.Value and Library.Theme.AccentColor or Library.Theme.MainColor
+	cell.BackgroundColor3 = obj.Value and Library.Theme.ToggleColor or Library.Theme.MainColor
 	btn.MouseButton1Click:Connect(function() obj:SetValue(not obj.Value) end)
 
 	Library.Toggles[idx] = obj
@@ -836,7 +859,7 @@ function Groupbox:AddSlider(idx, cfg)
 	if not compact then label({ Text = text, Size = UDim2.new(1, 0, 0, 14) }, row) end
 	local bar = box(row, { Position = UDim2.fromOffset(0, compact and 0 or 17), Size = UDim2.new(1, 0, 0, 14), ClipsDescendants = true }, "MainColor", "OutlineColor")
 	local fill = new("Frame", { BorderSizePixel = 0, Size = UDim2.fromScale(0, 1) }, bar)
-	themed(fill, "BackgroundColor3", "AccentColor")
+	themed(fill, "BackgroundColor3", "SliderColor")
 	shade(fill, 140)
 	local shown = label({ Size = UDim2.fromScale(1, 1), TextXAlignment = CENTER, ZIndex = 2 }, bar)
 	attachTooltip(bar, cfg.Tooltip)
@@ -1097,7 +1120,7 @@ local function newTabbox(parent, order)
 		pad(t.page, 6, 6, 6, 6)
 		t.refresh = function()
 			btn.BackgroundColor3 = active == t and Library.Theme.MainColor or Library.Theme.BackgroundColor
-			btn.TextColor3 = active == t and Library.Theme.AccentColor or Library.Theme.FontColor
+			btn.TextColor3 = active == t and Library.Theme.TabColor or Library.Theme.FontColor
 		end
 		bindFn(btn, t.refresh)
 		table.insert(tabs, t)
@@ -1170,13 +1193,6 @@ function Library:BuildInterfaceSettings(tab)
 		Text = "Glow strength", Default = math.floor((1 - glow.Transparency) * 100 + 0.5), Min = 0, Max = 100,
 		Suffix = "%", Callback = function(v) self:SetGlow({ Transparency = 1 - v / 100 }) end,
 	})
-	g:AddToggle("LinoriaUI_GlowCustom", {
-		Text = "Custom glow color", Default = not glow.UseAccent,
-		Callback = function(v) self:SetGlow({ UseAccent = not v }) end,
-	}):AddColorPicker("LinoriaUI_GlowColor", {
-		Title = "Glow color", Default = glow.Color,
-		Callback = function(c) self:SetGlow({ Color = c }) end,
-	})
 	g:AddToggle("LinoriaUI_Animated", {
 		Text = "Animated accents", Default = self.Effects.Animated,
 		Callback = function(v) self:SetAnimatedAccents(v) end,
@@ -1231,7 +1247,7 @@ function Window:AddTab(name)
 	tab._refresh = function()
 		local on = self._active == tab
 		btn.BackgroundColor3 = on and Library.Theme.MainColor or Library.Theme.BackgroundColor
-		btn.TextColor3 = on and Library.Theme.AccentColor or Library.Theme.FontColor
+		btn.TextColor3 = on and Library.Theme.TabColor or Library.Theme.FontColor
 	end
 	bindFn(btn, tab._refresh)
 
@@ -1324,7 +1340,7 @@ function Library:_init()
 	local kb = box(kbHost, {
 		Name = "Keybinds", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0),
 		Size = UDim2.new(), AutomaticSize = XY, Visible = false, ZIndex = 2,
-	}, "MainColor", "AccentColor")
+	}, "MainColor", "BorderColor")
 	shimmer(kb:FindFirstChildOfClass("UIStroke"), "spin")
 	shade(kb, 190)
 	accentLine(kb)
@@ -1378,17 +1394,21 @@ function Library:UpdateColors()
 	self:_refreshKeybinds()
 end
 
-function Library:SetTheme(key, color)
-	if self.Theme[key] == nil or typeof(color) ~= "Color3" then return false end
-	self.Theme[key] = color
-	self:UpdateColors()
-	return true
+-- skip: the key being edited, so its picker does not lose its hue to an RGB round trip
+function Library:_syncColorPickers(skip)
+	for _, row in ipairs(COLOR_ROWS) do
+		local key = row[1]
+		local picker = self.Options["LinoriaUI_Color_" .. key]
+		if picker and key ~= skip then picker:SetValueRGB(self.Theme[key], true) end
+	end
 end
 
-function Library:Toggle()
-	self.Visible = not self.Visible
-	if self._host then self._host.Visible = self.Visible end
-	self:_closePopup()
+function Library:SetTheme(key, color)
+	if self.Theme[key] == nil or typeof(color) ~= "Color3" then return false end
+	rawset(self.Theme, key, color)
+	self:UpdateColors()
+	self:_syncColorPickers(key)
+	return true
 end
 
 function Library:OnUnload(fn) table.insert(self._onUnload, fn) end
@@ -1456,7 +1476,7 @@ function Library:CreateWindow(cfg)
 	-- black outer outline (above), then a rotating accent outline just inside it
 	local rim = plain(outer, { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2) })
 	local rimStroke = new("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter }, rim)
-	themed(rimStroke, "Color", "AccentColor")
+	themed(rimStroke, "Color", "BorderColor")
 	shimmer(rimStroke, "spin")
 	accentLine(outer)
 	local title = label({
@@ -1469,7 +1489,7 @@ function Library:CreateWindow(cfg)
 	local area = plain(inner, { Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 1, -22) })
 
 	local indicator = new("Frame", { BorderSizePixel = 0, Size = UDim2.fromOffset(0, 1), ZIndex = 3 }, inner)
-	themed(indicator, "BackgroundColor3", "AccentColor")
+	themed(indicator, "BackgroundColor3", "TabColor")
 
 	local win = setmetatable({ _indicator = indicator, Frame = outer, _title = title, _strip = strip, _area = area, _tabs = {} }, Window)
 	table.insert(self._windows, win)
@@ -1519,10 +1539,51 @@ local function fadeIn(list, duration)
 	end
 end
 
+-- Fades the menu and configs window in or out. Pressing again mid-fade reverses from where it is.
+function Library:Toggle()
+	if not self._host or self._introRunning then return end
+	self.Visible = not self.Visible
+	self:_closePopup()
+	self._dragFn, self._dragEnd = nil, nil
+
+	-- The visible transparencies are captured once and kept until a fade-in finishes,
+	-- so an interrupted fade can never record a half-faded value as the real one.
+	if not self._fade then
+		local list = {}
+		prepareFade(self._host, false, list)
+		for _, item in ipairs(list) do
+			item.hidden = {}
+			for name, value in pairs(item.goal) do
+				item.inst[name] = value
+				item.hidden[name] = 1
+			end
+		end
+		self._fade = list
+	end
+
+	local duration = self.Anim.Toggle
+	if self.Visible then self._host.Visible = true end
+	for _, item in ipairs(self._fade) do
+		if item.inst.Parent then tween(item.inst, duration, self.Visible and item.goal or item.hidden) end
+	end
+
+	self._fadeToken = (self._fadeToken or 0) + 1
+	local token = self._fadeToken
+	task.delay(duration, function()
+		if self.Unloaded or token ~= self._fadeToken then return end
+		if self.Visible then
+			self._fade = nil
+			self:_refreshGlows() -- re-apply glow settings that changed while hidden
+		else
+			self._host.Visible = false
+		end
+	end)
+end
+
 -- Background and structure first, then the widgets of the open tab row by row, then a notification.
 function Library:PlayIntro()
 	if self.Unloaded or self._introPlayed or #self._windows == 0 then return end
-	self._introPlayed = true
+	self._introPlayed, self._introRunning = true, true -- the menu key is ignored until the intro ends
 	local structure, rows = {}, {}
 	for _, glow in ipairs(self._glows) do
 		if glow.holder.Parent == self._host then prepareFade(glow.holder, false, structure) end
@@ -1554,6 +1615,7 @@ function Library:PlayIntro()
 			task.wait(intro.Stagger)
 		end
 		task.wait(intro.Row)
+		self._introRunning = false
 		if not self.Unloaded then self:Notify(self.LoadedMessage, 4) end
 	end)
 end
@@ -1654,10 +1716,10 @@ function Library:Notify(text, duration)
 	}, "MainColor", "OutlineColor", "Frame", true)
 	local l = label({ Text = tostring(text), Size = UDim2.new(), AutomaticSize = XY }, entry)
 	pad(l, 10, 8, 4, 8)
-	local left = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(0, 2, 1, 0), BackgroundColor3 = self.Theme.AccentColor }, entry)
+	local left = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(0, 2, 1, 0), BackgroundColor3 = self.Theme.NotifyColor }, entry)
 	local bar = new("Frame", {
 		BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1),
-		Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = self.Theme.AccentColor,
+		Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = self.Theme.NotifyColor,
 	}, entry)
 
 	local collapsing = false
@@ -1716,6 +1778,9 @@ function Library:GetConfig()
 			out.Options[idx] = { Key = o.Value, Mode = o.Mode }
 		end
 	end
+	for key in pairs(FOLLOWS_ACCENT) do -- unset colours keep following the accent after loading
+		if rawget(self.Theme, key) == nil then out.Options["LinoriaUI_Color_" .. key] = nil end
+	end
 	return out
 end
 
@@ -1733,7 +1798,21 @@ function Library:ApplyConfig(data)
 		end
 	end
 	if type(data.Options) == "table" then
-		for idx, v in pairs(data.Options) do
+		if data.Options.LinoriaUI_Color_AccentColor then
+			for key in pairs(FOLLOWS_ACCENT) do rawset(self.Theme, key, nil) end
+			self:UpdateColors()
+			self:_syncColorPickers()
+		end
+		local order = {}
+		for idx in pairs(data.Options) do
+			if type(idx) == "string" and idx:sub(1, 14) == "LinoriaUI_Colo" then
+				table.insert(order, idx) -- last, so they win over a script's own accent picker
+			else
+				table.insert(order, 1, idx)
+			end
+		end
+		for _, idx in ipairs(order) do
+			local v = data.Options[idx]
 			local o = self.Options[idx]
 			if o then
 				local k = o.Type
@@ -1814,9 +1893,62 @@ function Library:_buildConfigPanel(anchor, anchorSize)
 	attachGlow(panel)
 	shade(panel, 180)
 	accentLine(panel)
-	label({ Text = "Configs", Position = UDim2.fromOffset(8, 3), Size = UDim2.new(1, -16, 0, 20), TextXAlignment = CENTER }, panel)
 	local inner = box(panel, { Position = UDim2.fromOffset(8, 24), Size = UDim2.new(1, -16, 1, -32) }, "BackgroundColor", "OutlineColor")
 	makeDraggable(panel)
+
+	local colors = box(panel, {
+		Position = UDim2.fromOffset(8, 24), Size = UDim2.new(1, -16, 1, -32), Visible = false,
+	}, "BackgroundColor", "OutlineColor")
+	local views = { { "Configs", inner }, { "Colors", colors } }
+	local viewButtons = {}
+	local function showView(active)
+		self:_closePopup()
+		for n, view in ipairs(views) do
+			view[2].Visible = n == active
+			viewButtons[n].TextColor3 = n == active and self.Theme.TabColor or self.Theme.FontColor
+		end
+		views.active = active
+	end
+	for n, view in ipairs(views) do
+		viewButtons[n] = textButton({
+			Text = view[1], BackgroundTransparency = 1,
+			Position = UDim2.new((n - 1) * 0.5, 0, 0, 3), Size = UDim2.new(0.5, 0, 0, 20),
+		}, panel)
+		viewButtons[n].MouseButton1Click:Connect(function() showView(n) end)
+	end
+	showView(1)
+	bindFn(colors, function()
+		for n, button in ipairs(viewButtons) do
+			button.TextColor3 = n == views.active and self.Theme.TabColor or self.Theme.FontColor
+		end
+	end)
+
+	local scroll = new("ScrollingFrame", {
+		BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -38),
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = AY, ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 3,
+	}, colors)
+	local content = newContent(scroll, 0)
+	content.Size = UDim2.new(1, -6, 0, 0)
+	local rows = setmetatable({ _content = content, _n = 0, Frame = scroll }, Groupbox)
+	local defaults = {}
+	for _, row in ipairs(COLOR_ROWS) do
+		local key = row[1]
+		defaults[key] = rawget(self.Theme, key)
+		rows:AddLabel(row[2]):AddColorPicker("LinoriaUI_Color_" .. key, {
+			Title = row[2], Default = self.Theme[key],
+			Callback = function(c) self:SetTheme(key, c) end,
+		})
+	end
+	local reset, resetStroke = box(colors, {
+		Text = "Reset colors", Position = UDim2.new(0, 6, 1, -26), Size = UDim2.new(1, -12, 0, 20),
+	}, nil, nil, "TextButton")
+	hoverOutline(reset, resetStroke)
+	reset.MouseButton1Click:Connect(function()
+		self:_closePopup()
+		for _, row in ipairs(COLOR_ROWS) do rawset(self.Theme, row[1], defaults[row[1]]) end
+		self:UpdateColors()
+		self:_syncColorPickers()
+	end)
 
 	local list = box(inner, {
 		Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 0, 110), CanvasSize = UDim2.new(),
