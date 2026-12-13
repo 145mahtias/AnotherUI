@@ -62,9 +62,10 @@ local Library = {
 	AutoIntro = true,
 	Intro = { Structure = 0.45, Row = 0.25, Stagger = 0.035 },
 	LoadedMessage = "Loaded successfully",
-	NotifyTag = "Priv9", -- the [tag] in front of every notification
-	NotifyOffset = 40, -- pixels below the screen centre
-	NotifyMax = 6, -- oldest lines are dropped past this
+	NotifyStyle = "Section", -- "Card" | "Watermark" | "Section"
+	NotifyTag = "Priv9", -- name shown by the Card and Watermark styles
+	NotifyPosition = UDim2.fromOffset(10, 10), -- top left, under the Roblox top bar
+	NotifyMax = 6, -- oldest notifications are dropped past this
 	-- Speed: sweeps of the accent lines per second.
 	Effects = { Animated = false, SweepSpeed = 0.35 },
 	-- The window title fades through these, letter by letter (Russian flag order). nil = plain title.
@@ -1329,6 +1330,14 @@ function Library:BuildInterfaceSettings(tab)
 		Text = "Dim strength", Default = math.floor(self.Backdrop.Strength * 100 + 0.5), Min = 0, Max = 80, Suffix = "%",
 		Callback = function(v) self:SetBackdrop({ Strength = v / 100 }) end,
 	})
+	g:AddDropdown("LinoriaUI_NotifyStyle", {
+		Text = "Notification style", Values = { "Card", "Watermark", "Section" }, Default = self.NotifyStyle,
+		Callback = function(v)
+			if not v or v == self.NotifyStyle then return end
+			self.NotifyStyle = v
+			self:Notify("Notification style: " .. v, 3)
+		end,
+	})
 	g:AddDivider()
 	g:AddToggle("LinoriaUI_TextOutline", {
 		Text = "Text outline", Default = self.TextOutline,
@@ -1476,10 +1485,10 @@ function Library:_init()
 	self._overlay = plain(self._gui, { Name = "Overlay", Size = UDim2.fromScale(1, 1), ZIndex = 100 })
 
 	self._notifyHost = plain(self._gui, {
-		Name = "Notifications", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, self.NotifyOffset),
+		Name = "Notifications", Position = self.NotifyPosition,
 		Size = UDim2.new(), AutomaticSize = XY, ZIndex = 30,
 	})
-	listLayout(self._notifyHost, 2).HorizontalAlignment = Enum.HorizontalAlignment.Center
+	listLayout(self._notifyHost, 5)
 	self._notifyLines = {}
 	local kbHost = plain(self._gui, { Name = "KeybindHost", Size = UDim2.fromScale(1, 1), ZIndex = 20 })
 
@@ -1893,34 +1902,99 @@ function Library:SetKeybindListVisible(v)
 	if self._kbFrame then self._kbFrame.Visible = self.KeybindListVisible end
 end
 
--- Cheat-style log under the crosshair: "[Tag] message", no box, fades in and out.
-function Library:Notify(text, duration)
+-- style: "Card" (gradient tag, top line, timer), "Watermark" (accent border, one line)
+-- or "Section" (captioned divider). Defaults to Library.NotifyStyle.
+function Library:Notify(text, duration, style)
 	self:_init()
+	text = tostring(text)
 	duration = tonumber(duration) or 5
+	style = style or self.NotifyStyle
 	self._notifyN = (self._notifyN or 0) + 1
+	local theme = self.Theme
 	local function escape(str) return (tostring(str):gsub("[&<>\"']", XML_ESCAPES)) end
-	local line = label({
-		RichText = true, Size = UDim2.new(), AutomaticSize = XY, LayoutOrder = self._notifyN,
-		TextXAlignment = CENTER, TextTransparency = 1,
-		Text = string.format('<font color="#%s">[%s]</font> %s', colorToHex(self.Theme.NotifyColor), escape(self.NotifyTag), escape(text)),
-	}, self._notifyHost)
-	line.TextStrokeTransparency = 1
+	local stops = self.TitleColors
+	local tag = (stops and #stops >= 2) and gradientText(self.NotifyTag, stops) or escape(self.NotifyTag)
 
-	table.insert(self._notifyLines, line)
+	-- the list layout owns the holder's position, so the entry slides inside it
+	local holder = plain(self._notifyHost, { Size = UDim2.new(), LayoutOrder = self._notifyN })
+	local entry = box(holder, { Size = UDim2.new(), ZIndex = 1 },
+		style == "Section" and "BackgroundColor" or "MainColor", "Black", "Frame", true)
+	local border = rim(entry)
+	border.Color = style == "Watermark" and theme.NotifyColor or theme.OutlineColor
+
+	-- content sizes itself, and the entry copies that size so the decorations can use scale sizes
+	local content = plain(entry, { Size = UDim2.new(), AutomaticSize = XY, ZIndex = 3 })
+	listLayout(content, 2)
+	local function line(props, order)
+		props.Size, props.AutomaticSize, props.LayoutOrder = UDim2.new(), XY, order
+		return label(props, content)
+	end
+
+	local timer = nil
+	if style == "Watermark" then
+		pad(content, 9, 9, 6, 5)
+		shade(entry, 190)
+		line({ RichText = true, Text = tag .. " | " .. escape(text) }, 1)
+	else
+		plain(content, { Size = UDim2.fromOffset(184, 0), LayoutOrder = 0 }) -- minimum width
+		if style == "Section" then
+			pad(content, 9, 9, 19, 6)
+			local header = plain(entry, { Position = UDim2.fromOffset(0, 4), Size = UDim2.new(1, 0, 0, 14), ZIndex = 3 })
+			new("Frame", { BorderSizePixel = 0, BackgroundColor3 = theme.OutlineColor,
+				Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.new(1, -16, 0, 1) }, header)
+			local caption = label({ Text = "Notification", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0),
+				Size = UDim2.new(0, 0, 1, 0), AutomaticSize = AX, TextXAlignment = CENTER, ZIndex = 2 }, header)
+			caption.BackgroundTransparency, caption.BorderSizePixel = 0, 0
+			caption.BackgroundColor3 = theme.BackgroundColor
+			pad(caption, 6, 6)
+			line({ Text = text }, 1)
+		else -- Card
+			pad(content, 9, 9, 7, 9)
+			line({ RichText = true, Text = tag }, 1)
+			line({ Text = text }, 2)
+			new("Frame", { BorderSizePixel = 0, BackgroundColor3 = theme.NotifyColor,
+				Size = UDim2.new(1, 0, 0, 2), ZIndex = 4 }, entry)
+			timer = new("Frame", { BorderSizePixel = 0, BackgroundColor3 = theme.NotifyColor, AnchorPoint = Vector2.new(0, 1),
+				Position = UDim2.new(0, 1, 1, -1), Size = UDim2.new(1, -2, 0, 2), ZIndex = 4 }, entry)
+		end
+	end
+
+	local collapsing = false
+	local function fit()
+		local size = content.AbsoluteSize
+		entry.Size = UDim2.fromOffset(size.X, size.Y)
+		if not collapsing then holder.Size = UDim2.fromOffset(size.X + 2, size.Y + 2) end
+	end
+	content:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+	entry.Position = UDim2.fromOffset(-10000, 1)
+
+	table.insert(self._notifyLines, holder)
 	while #self._notifyLines > self.NotifyMax do table.remove(self._notifyLines, 1):Destroy() end
 
-	local fade = self.Anim.Notify
-	tween(line, fade, { TextTransparency = 0, TextStrokeTransparency = self.TextOutline and 0 or 1 })
-	task.delay(fade + duration, function()
-		if not line.Parent then return end
-		tween(line, fade, { TextTransparency = 1, TextStrokeTransparency = 1 })
-		task.delay(fade, function()
-			local index = table.find(self._notifyLines, line)
-			if index then table.remove(self._notifyLines, index) end
-			line:Destroy()
-		end)
+	local slide = self.Anim.Notify
+	task.spawn(function()
+		task.wait() -- let AutomaticSize settle before measuring the start offset
+		if not holder.Parent then return end
+		entry.Position = UDim2.fromOffset(-(content.AbsoluteSize.X + 20), 1)
+		tween(entry, slide, { Position = UDim2.fromOffset(1, 1) }, Enum.EasingStyle.Quint)
+		task.wait(slide)
+		if not holder.Parent then return end
+		if timer then tween(timer, duration, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear) end
+		task.wait(duration)
+		if not holder.Parent then return end
+		tween(entry, slide, { Position = UDim2.fromOffset(-(content.AbsoluteSize.X + 20), 1) },
+			Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		task.wait(slide)
+		if not holder.Parent then return end
+		collapsing = true
+		tween(holder, 0.15, { Size = UDim2.fromOffset(holder.Size.X.Offset, 0) })
+		task.wait(0.15)
+		local index = table.find(self._notifyLines, holder)
+		if index then table.remove(self._notifyLines, index) end
+		holder:Destroy()
 	end)
-	return line
+	return entry
 end
 
 -- Config: plain tables (JSON-friendly) and file wrappers. Unknown or wrongly typed fields are ignored.
