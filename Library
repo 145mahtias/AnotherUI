@@ -8,7 +8,6 @@ local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 
-local TEXT_SIZE = 13 -- ProggyClean native size; uncalibrated in Roblox
 local FALLBACK_FONT = Enum.Font.Code
 local fontFace = nil -- set by Library:_ensureFont; nil means the fallback font is in use
 local MODES = { "Always", "Toggle", "Hold" }
@@ -39,14 +38,18 @@ local Library = {
 	},
 	-- Animation durations in seconds.
 	Anim = { Slider = 0.12, Dropdown = 0.16, Notify = 0.35, Keybind = 0.18 },
-	-- Size: glow width in pixels. Transparency: of the innermost ring. Read when a window is created.
-	Glow = { Size = 10, Transparency = 0.55 },
+	-- Change at runtime with :SetGlow. Size: width in pixels. Transparency: of the innermost ring.
+	Glow = { Enabled = true, Size = 10, Transparency = 0.55, UseAccent = true, Color = Color3.fromRGB(0, 85, 255) },
+	-- ProggyClean is a pixel font. 12 is estimated from a screenshot to map it 1:1; change with :SetTextSize.
+	TextSize = 12,
+	TextOutline = true, -- change with :SetTextOutline
+	AutoInterfaceSettings = true, -- adds the "Interface" groupbox to a tab named "Settings"
 	FontLoaded = false,
 	ConfigFolder = "LinoriaRbx",
 	Visible = true,
 	Unloaded = false,
 	KeybindListVisible = false,
-	_conns = {}, _binds = {}, _keypickers = {}, _windows = {}, _onUnload = {},
+	_conns = {}, _glows = {}, _binds = {}, _keypickers = {}, _windows = {}, _onUnload = {},
 }
 
 -- pure helpers ------------------------------------------------------------------------------
@@ -115,7 +118,9 @@ end
 
 local function applyFont(props)
 	if fontFace then props.FontFace = fontFace else props.Font = FALLBACK_FONT end
-	props.TextSize = TEXT_SIZE
+	props.TextSize = Library.TextSize
+	props.TextStrokeColor3 = Color3.new(0, 0, 0)
+	props.TextStrokeTransparency = Library.TextOutline and 0 or 1
 end
 
 local function plain(parent, props)
@@ -168,36 +173,89 @@ local function accentLine(parent)
 	return l
 end
 
--- Accent glow made of 1px rings. It is a sibling behind the target, so it never affects AutomaticSize.
+-- Glow made of 1px rings. It is a sibling behind the target, so it never affects AutomaticSize.
 -- The target's parent must be a plain frame without a layout.
-local function attachGlow(target)
+local function paintGlow(glow)
 	local cfg = Library.Glow
+	local color = cfg.UseAccent and Library.Theme.AccentColor or cfg.Color
+	for i = #glow.rings, cfg.Size + 1, -1 do
+		glow.rings[i].frame:Destroy()
+		glow.rings[i] = nil
+	end
+	for i = 1, cfg.Size do
+		local ring = glow.rings[i]
+		if not ring then
+			local frame = new("Frame", {
+				BackgroundTransparency = 1, BorderSizePixel = 0,
+				Position = UDim2.fromOffset(-i, -i), Size = UDim2.new(1, 2 * i, 1, 2 * i),
+			}, glow.holder)
+			local stroke = new("UIStroke", {
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter, Thickness = 1,
+			}, frame)
+			ring = { frame = frame, stroke = stroke }
+			glow.rings[i] = ring
+		end
+		ring.stroke.Color = color
+		ring.stroke.Transparency = cfg.Transparency + (1 - cfg.Transparency) * ((i - 1) / cfg.Size) ^ 0.6
+	end
+end
+
+local function attachGlow(target)
 	local holder = new("Frame", {
 		Name = target.Name .. "Glow", BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = target.ZIndex - 1,
 	}, target.Parent)
-	for i = 1, cfg.Size do
-		local ring = new("Frame", {
-			BackgroundTransparency = 1, BorderSizePixel = 0,
-			Position = UDim2.fromOffset(-i, -i), Size = UDim2.new(1, 2 * i, 1, 2 * i),
-		}, holder)
-		local stroke = new("UIStroke", {
-			ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter, Thickness = 1,
-			Transparency = cfg.Transparency + (1 - cfg.Transparency) * ((i - 1) / cfg.Size) ^ 0.6,
-		}, ring)
-		themed(stroke, "Color", "AccentColor")
-	end
-	local function sync()
+	local glow = { holder = holder, rings = {} }
+	function glow.sync()
 		if not target.Parent then return end
 		local p = target.AbsolutePosition - target.Parent.AbsolutePosition
 		holder.Position = UDim2.fromOffset(p.X, p.Y)
 		holder.Size = UDim2.fromOffset(target.AbsoluteSize.X, target.AbsoluteSize.Y)
-		holder.Visible = target.Visible
+		holder.Visible = target.Visible and Library.Glow.Enabled
 	end
 	for _, prop in ipairs({ "AbsolutePosition", "AbsoluteSize", "Visible" }) do
-		target:GetPropertyChangedSignal(prop):Connect(sync)
+		target:GetPropertyChangedSignal(prop):Connect(glow.sync)
 	end
 	target.Destroying:Connect(function() holder:Destroy() end)
-	sync()
+	table.insert(Library._glows, glow)
+	paintGlow(glow)
+	glow.sync()
+end
+
+function Library:_refreshGlows()
+	for n = #self._glows, 1, -1 do
+		local glow = self._glows[n]
+		if glow.holder.Parent then
+			paintGlow(glow)
+			glow.sync()
+		else
+			table.remove(self._glows, n)
+		end
+	end
+end
+
+-- changes: any of Enabled, Size, Transparency, UseAccent, Color
+function Library:SetGlow(changes)
+	for k, v in pairs(changes) do self.Glow[k] = v end
+	self.Glow.Size = math.clamp(math.floor(self.Glow.Size), 1, 40)
+	self.Glow.Transparency = math.clamp(self.Glow.Transparency, 0, 1)
+	self:_refreshGlows()
+end
+
+local function eachText(fn)
+	if not Library._gui then return end
+	for _, inst in ipairs(Library._gui:GetDescendants()) do
+		if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then fn(inst) end
+	end
+end
+
+function Library:SetTextSize(size)
+	self.TextSize = math.clamp(math.floor(size), 8, 24)
+	eachText(function(inst) inst.TextSize = self.TextSize end)
+end
+
+function Library:SetTextOutline(enabled)
+	self.TextOutline = enabled == true
+	eachText(function(inst) inst.TextStrokeTransparency = self.TextOutline and 0 or 1 end)
 end
 
 local function listLayout(parent, padding, horizontal)
@@ -309,6 +367,7 @@ function Library:_refreshKeybinds()
 				Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(-12, 2), TextTransparency = 1,
 				TextColor3 = self.Theme.AccentColor,
 			}, frame)
+			text.TextStrokeTransparency = 1 -- TextTransparency does not fade the outline
 			e = { frame = frame, text = text, shown = false }
 			kp._entry = e
 			text:GetPropertyChangedSignal("TextBounds"):Connect(function()
@@ -322,10 +381,15 @@ function Library:_refreshKeybinds()
 				e.shown = true
 				e.frame.Visible = true
 				tween(e.frame, duration, { Size = UDim2.fromOffset(e.text.TextBounds.X, 16) })
-				tween(e.text, duration, { TextTransparency = 0, Position = UDim2.fromOffset(0, 2) })
+				tween(e.text, duration, {
+					TextTransparency = 0, TextStrokeTransparency = self.TextOutline and 0 or 1,
+					Position = UDim2.fromOffset(0, 2),
+				})
 			elseif e.shown then
 				e.shown = false
-				tween(e.text, duration, { TextTransparency = 1, Position = UDim2.fromOffset(-12, 2) })
+				tween(e.text, duration, {
+					TextTransparency = 1, TextStrokeTransparency = 1, Position = UDim2.fromOffset(-12, 2),
+				})
 				tween(e.frame, duration, { Size = UDim2.fromOffset(0, 0) }).Completed:Connect(function()
 					if not e.shown then e.frame.Visible = false end
 				end)
@@ -911,6 +975,42 @@ function Tab:Show() self._window:_select(self) end
 local Window = {}
 Window.__index = Window
 
+-- Glow and text options. They are registered widgets, so SaveConfig/LoadConfig include them.
+function Library:BuildInterfaceSettings(tab)
+	if self._interfaceBuilt then return end
+	self._interfaceBuilt = true
+	local glow = self.Glow
+	local g = tab:AddLeftGroupbox("Interface")
+	g:AddToggle("LinoriaUI_Glow", {
+		Text = "Glow", Default = glow.Enabled,
+		Callback = function(v) self:SetGlow({ Enabled = v }) end,
+	})
+	g:AddSlider("LinoriaUI_GlowSize", {
+		Text = "Glow size", Default = glow.Size, Min = 1, Max = 30, Suffix = "px",
+		Callback = function(v) self:SetGlow({ Size = v }) end,
+	})
+	g:AddSlider("LinoriaUI_GlowStrength", {
+		Text = "Glow strength", Default = math.floor((1 - glow.Transparency) * 100 + 0.5), Min = 0, Max = 100,
+		Suffix = "%", Callback = function(v) self:SetGlow({ Transparency = 1 - v / 100 }) end,
+	})
+	g:AddToggle("LinoriaUI_GlowCustom", {
+		Text = "Custom glow color", Default = not glow.UseAccent,
+		Callback = function(v) self:SetGlow({ UseAccent = not v }) end,
+	}):AddColorPicker("LinoriaUI_GlowColor", {
+		Title = "Glow color", Default = glow.Color,
+		Callback = function(c) self:SetGlow({ Color = c }) end,
+	})
+	g:AddDivider()
+	g:AddToggle("LinoriaUI_TextOutline", {
+		Text = "Text outline", Default = self.TextOutline,
+		Callback = function(v) self:SetTextOutline(v) end,
+	})
+	g:AddSlider("LinoriaUI_TextSize", {
+		Text = "Text size", Default = self.TextSize, Min = 10, Max = 16,
+		Callback = function(v) self:SetTextSize(v) end,
+	})
+end
+
 function Window:_select(tab)
 	self._active = tab
 	for _, t in ipairs(self._tabs) do
@@ -951,6 +1051,9 @@ function Window:AddTab(name)
 		self:_select(tab)
 	end)
 	if not self._active then self:_select(tab) end
+	if Library.AutoInterfaceSettings and string.lower(name) == "settings" then
+		Library:BuildInterfaceSettings(tab)
+	end
 	return tab
 end
 
@@ -1058,6 +1161,7 @@ function Library:UpdateColors()
 		local b = self._binds[n]
 		if b.inst.Parent then b.apply() else table.remove(self._binds, n) end
 	end
+	self:_refreshGlows()
 	self:_refreshKeybinds()
 end
 
